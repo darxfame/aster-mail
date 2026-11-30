@@ -36,6 +36,8 @@ app.whenReady().then(async () => {
     assert.equal(await js('meetingCalls.filter(call=>call.operation==="createEvent").length'), 0);
     assert.equal(await js('modalDirty'), true);
     assert.equal(await js(`(() => {const f=document.querySelector('#event-form');return +T.fromWall(f.elements.end.value,timeZone)-T.fromWall(f.elements.start.value,timeZone);})()`), 1800000);
+    assert.deepEqual(await js(`Array.from(document.querySelectorAll('#event-form [data-minute]'), select => Array.from(select.options, option => option.value))`),
+      Array.from({ length: 2 }, () => ['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55']));
     const output = path.join(root, 'release/mail-to-meeting-ui'); await fs.mkdir(output, { recursive: true });
     for (const scale of [1, 2]) {
       window.webContents.setZoomFactor(scale); await new Promise(resolve => setTimeout(resolve, 100));
@@ -44,14 +46,60 @@ app.whenReady().then(async () => {
       await fs.writeFile(path.join(output, `meeting-from-mail-${scale * 100}.jpg`), (await window.webContents.capturePage()).toJPEG(85));
     }
     window.webContents.setZoomFactor(1);
+    await js(`(() => {
+      timeZone = 'Europe/Moscow';
+      const start = document.querySelector('[data-meeting-time=start]');
+      const end = document.querySelector('[data-meeting-time=end]');
+      const set = (group, selector, value) => {
+        const control = group.querySelector(selector);
+        control.value = value;
+        control.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      for (const group of [start, end]) {
+        set(group, 'input[type=date]', '2026-11-30');
+        set(group, '[data-hour]', '15');
+      }
+      set(start, '[data-minute]', '25');
+      set(end, '[data-minute]', '55');
+    })()`);
+    assert.equal(await js('Boolean(document.querySelector("#planner-results .form-note"))'), true);
     await js(`document.querySelector('#event-form').requestSubmit()`);
     await waitFor('!modalBusy && Boolean(document.querySelector("#event-form .form-error").textContent)');
     assert.equal(await js('meetingCalls.filter(call=>call.operation==="createEvent").length'), 1);
+    assert.deepEqual(await js(`(() => { const { start, end } = meetingCalls.find(call => call.operation === 'createEvent').data; return [start, end]; })()`),
+      ['2026-11-30T12:25:00.000Z', '2026-11-30T12:55:00.000Z']);
     assert.equal(await js('document.querySelector("#event-form").elements.title.value'), 'Обсуждение проекта');
     assert.equal(await js('document.querySelector("#modal").open'), true);
     assert.equal(await js('document.querySelector("#event-form").elements.body.value'), body);
     await js(`setModalDirty(false);document.querySelector('#modal').close();eventModal()`);
     for (const name of ['title', 'attendees', 'body']) assert.equal(await js(`document.querySelector('#event-form').elements[${JSON.stringify(name)}].value`), '');
-    console.log('PASS: mail-to-meeting form, visible recipients only, sanitized text, OWA link, default duration, no implicit send, failed-send preservation, ordinary creation and 100%/200% layout.');
-  } finally { window?.destroy(); await fs.rm(profile, { recursive: true, force: true }); }
+    await js(`(async () => {
+      const button = document.createElement('button');
+      Object.assign(button.dataset, { action: 'planner-slot', start: '2026-11-30T12:00:00Z', duration: '31' });
+      await handleAction(button);
+    })()`);
+    assert.equal(await js('document.querySelector("[data-meeting-time=end] [data-minute]").value'), '31');
+    await js(`(async () => {
+      state.demo = true;
+      const original = window.asterDemo.events.find(event => event.isOrganizer);
+      await openMeeting({ ...original, start: '2026-11-30T12:21:00Z', end: '2026-11-30T12:52:00Z' });
+      await editMeeting();
+    })()`);
+    assert.deepEqual(await js(`Array.from(document.querySelectorAll('#event-form [data-minute]'), select => select.value)`), ['21', '52']);
+    await js(`(() => {
+      saveMeetingChanges = async (edit, changes) => { window.capturedChanges = changes; };
+      const form = document.querySelector('#event-form');
+      form.elements.title.value = 'Updated title';
+      form.requestSubmit();
+    })()`);
+    assert.deepEqual(await js('window.capturedChanges'), { title: 'Updated title' });
+    await js(`(() => {
+      const allDay = document.querySelector('#event-form').elements.allDay;
+      allDay.checked = true;
+      allDay.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    assert.deepEqual(await js(`Array.from(document.querySelectorAll('[data-meeting-time] input'), input => input.value)`),
+      ['2026-11-30T00:00', '2026-11-30', '2026-12-01T00:00', '2026-12-01']);
+    console.log('PASS: meeting form, five-minute choices, existing times, planner, all-day dates, mail conversion and 100%/200% layout.');
+  } finally { window?.destroy(); await fs.rm(profile, { recursive: true, force: true, maxRetries: 5 }); }
 }).then(() => app.exit(0), error => { console.error(error); app.exit(1); });

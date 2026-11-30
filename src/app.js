@@ -916,9 +916,13 @@ function localDate(value) { return T.wall(value, timeZone).slice(0, 16); }
 function eventModal(requestedStart) {
   if (!ready()) return connectModal();
   const start = requestedStart instanceof Date ? requestedStart : new Date(Math.ceil(Date.now() / 1800000) * 1800000), end = new Date(+start + 1800000);
-  modal(tr('Новая встреча'), tr('Участники получат приглашения от вашего аккаунта Exchange.'), `<form id="event-form">${field('title', tr('Название встречи'), '', 'text', true)}<div class="form-row">${field('start', tr('Начало'), localDate(start), 'datetime-local', true)}${field('end', tr('Окончание'), localDate(end), 'datetime-local', true)}</div>${field('attendees', tr('Участники · email через запятую'))}<section class="planner"><h3>${icon('clock')}${tr("Помощник планирования")}</h3>${colleagues().length ? `<details><summary>${tr("Добавить избранных коллег")}</summary><div class="planner-favorites">${colleagues().map(c => `<label class="checkbox"><input type="checkbox" name="planner-person" value="${esc(c.email)}">${esc(c.name)}</label>`).join('')}</div></details>` : ''}<button type="button" class="secondary" data-action="planner-check">${icon('calendar')}${tr("Проверить занятость и найти время")}</button><div id="planner-results" aria-live="polite"></div></section>${field('location', tr('Место или ссылка на встречу'))}${moduleMeetingControls()}${textField('body', tr('Описание и повестка'))}<p class="form-note">${tr("Часовой пояс:")} ${esc(T.zone(timeZone))}${tr(". Без участников событие сохранится только в вашем календаре.")}</p>${formError()}<div class="modal-footer"><button class="primary" type="submit">${icon('calendar')}${tr("Создать и отправить приглашения")}</button></div></form>`);
+  modal(tr('Новая встреча'), tr('Участники получат приглашения от вашего аккаунта Exchange.'), `<form id="event-form">${field('title', tr('Название встречи'), '', 'text', true)}<div class="meeting-times">${meetingTimeField('start', tr('Начало'))}${meetingTimeField('end', tr('Окончание'))}</div>${field('attendees', tr('Участники · email через запятую'))}<section class="planner"><h3>${icon('clock')}${tr("Помощник планирования")}</h3>${colleagues().length ? `<details><summary>${tr("Добавить избранных коллег")}</summary><div class="planner-favorites">${colleagues().map(c => `<label class="checkbox"><input type="checkbox" name="planner-person" value="${esc(c.email)}">${esc(c.name)}</label>`).join('')}</div></details>` : ''}<button type="button" class="secondary" data-action="planner-check">${icon('calendar')}${tr("Проверить занятость и найти время")}</button><div id="planner-results" aria-live="polite"></div></section>${field('location', tr('Место или ссылка на встречу'))}${moduleMeetingControls()}${textField('body', tr('Описание и повестка'))}<p class="form-note">${tr("Часовой пояс:")} ${esc(T.zone(timeZone))}${tr(". Без участников событие сохранится только в вашем календаре.")}</p>${formError()}<div class="modal-footer"><button class="primary" type="submit">${icon('calendar')}${tr("Создать и отправить приглашения")}</button></div></form>`);
   $('#modal').classList.add('meeting-create-dialog');
-  $('#event-form [name=title]').focus();
+  const form = $('#event-form');
+  setMeetingTime(form, 'start', localDate(start));
+  setMeetingTime(form, 'end', localDate(end));
+  form.addEventListener('input', readMeetingTime);
+  form.elements.title.focus();
   renderModuleContributions();
 }
 function contactModal() {
@@ -1360,8 +1364,9 @@ async function handleAction(button) {
   if (action === 'planner-check') return runPlanner(button);
   if (action === 'planner-slot') {
     const form = $('#event-form'); if (!form) return;
-    form.elements.start.value = localDate(new Date(button.dataset.start));
-    form.elements.end.value = localDate(new Date(Date.parse(button.dataset.start) + Number(button.dataset.duration) * 60000));
+    setMeetingTime(form, 'start', localDate(new Date(button.dataset.start)));
+    setMeetingTime(form, 'end', localDate(new Date(Date.parse(button.dataset.start) + Number(button.dataset.duration) * 60000)));
+    form.elements.start.dispatchEvent(new Event('change', { bubbles: true }));
     return runPlanner(form.querySelector('[data-action="planner-check"]'));
   }
   if (action === 'contact') {
@@ -1496,7 +1501,7 @@ document.addEventListener('input', event => {
     refreshProtocolNote();
   }
   const form = event.target.closest('#event-form');
-  if (form && $('#planner-results') && ['start', 'end', 'attendees'].includes(event.target.name)) $('#planner-results').innerHTML = tr('<p class="form-note">Данные изменились. Проверьте занятость повторно.</p>');
+  if (form && $('#planner-results') && (event.target.name === 'attendees' || event.target.closest('[data-meeting-time]'))) $('#planner-results').innerHTML = tr('<p class="form-note">Данные изменились. Проверьте занятость повторно.</p>');
 });
 document.addEventListener('change', event => {
   if (event.target.matches('[data-mcp-harness]')) void refreshMcpSettings().catch(showError);
@@ -1506,7 +1511,8 @@ document.addEventListener('change', event => {
     const form = $('#event-form');
     if (event.target.checked && form.elements.start.value) {
       const start = calendarDate(form.elements.start.value.slice(0, 10)), end = addDays(start, 1);
-      form.elements.start.value = localDate(start); form.elements.end.value = localDate(end);
+      setMeetingTime(form, 'start', localDate(start));
+      setMeetingTime(form, 'end', localDate(end));
     }
     if ($('#planner-results')) $('#planner-results').textContent = tr('Время изменилось. Проверьте занятость повторно.');
   }

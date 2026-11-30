@@ -14,6 +14,44 @@ function meetingConflictMarkup(result) {
 }
 /* Meeting views share the existing dialog, forms, planner and isolated content policy. */
 let activeMeeting = null, meetingEdit = null, meetingRequest = 0;
+function meetingTimeOptions(numbers) {
+  return numbers.map(number => `<option>${String(number).padStart(2, '0')}</option>`).join('');
+}
+function meetingTimeField(name, label) {
+  return `<div class="field meeting-date-time" data-meeting-time="${name}" role="group" aria-labelledby="meeting-${name}-label">
+    <span id="meeting-${name}-label">${esc(label)}</span>
+    <div class="meeting-date-time-controls">
+      <input name="${name}" type="hidden">
+      <input type="date" aria-label="${esc(tr('Дата'))}" required>
+      <select data-hour aria-label="${esc(tr('Часы'))}">${meetingTimeOptions(Array.from({ length: 24 }, (_, hour) => hour))}</select>
+      <span aria-hidden="true">:</span>
+      <select data-minute aria-label="${esc(tr('Минуты'))}"></select>
+    </div>
+  </div>`;
+}
+function setMeetingTime(form, name, value) {
+  const field = form.elements[name];
+  const date = field.parentElement.querySelector('[type=date]');
+  const hour = field.parentElement.querySelector('[data-hour]');
+  const minute = field.parentElement.querySelector('[data-minute]');
+  const minutes = Array.from({ length: 12 }, (_, index) => index * 5);
+  const savedMinute = Number(value.slice(14, 16));
+  // Keep the exact time of meetings and planner slots already off the five-minute grid.
+  if (savedMinute % 5) minutes.splice(Math.ceil(savedMinute / 5), 0, savedMinute);
+  field.value = value;
+  date.value = value.slice(0, 10);
+  hour.value = value.slice(11, 13);
+  minute.innerHTML = meetingTimeOptions(minutes);
+  minute.value = value.slice(14, 16);
+}
+function readMeetingTime(event) {
+  const field = event.target.closest('[data-meeting-time]');
+  if (!field) return;
+  const date = field.querySelector('[type=date]').value;
+  const hour = field.querySelector('[data-hour]').value;
+  const minute = field.querySelector('[data-minute]').value;
+  event.currentTarget.elements[field.dataset.meetingTime].value = date ? `${date}T${hour}:${minute}` : '';
+}
 const responseName = value => ({ Accept: tr('Принято'), Accepted: tr('Принято'), Tentative: tr('Под вопросом'), TentativelyAccepted: tr('Под вопросом'), Decline: tr('Отклонено'), Declined: tr('Отклонено'), Organizer: tr('Организатор') }[value] || tr('Нет ответа'));
 const meetingScope = () => $('#meeting-scope')?.value || 'single';
 function meetingReminderChoices(name, minutes, disabled = false) {
@@ -136,7 +174,9 @@ async function editMeeting(invite = false) {
   $('#modal .modal-header h2').textContent = own ? scope === 'series' ? tr('Редактировать весь ряд') : detail.recurring ? tr('Редактировать этот повтор') : tr('Редактировать встречу') : tr('Личные настройки встречи');
   $('#modal .modal-header p').textContent = own ? tr('Изменения расписания и участников будут отправлены участникам. Неизменённые описание и вложения сохранятся.') : tr('Расписание и участников изменяет организатор. Вы можете настроить свою копию встречи.');
   const form = $('#event-form'); form.dataset.editing = 'true'; renderModuleContributions();
-  const values = { title: detail.title, start: localDate(detail.start), end: localDate(detail.end), location: detail.location, attendees: detail.attendees.filter(a => a.role === 'required' || !a.role).map(a => a.email).filter(Boolean).join(', '), body: meetingPlainBody(detail) };
+  setMeetingTime(form, 'start', localDate(detail.start));
+  setMeetingTime(form, 'end', localDate(detail.end));
+  const values = { title: detail.title, location: detail.location, attendees: detail.attendees.filter(a => a.role === 'required' || !a.role).map(a => a.email).filter(Boolean).join(', '), body: meetingPlainBody(detail) };
   for (const [name, value] of Object.entries(values)) { form.elements[name].value = value; form.elements[name].disabled = !own; }
   const optional = detail.attendees.filter(a => a.role === 'optional').map(a => a.email).filter(Boolean).join(', ');
   form.elements.attendees.closest('.field').insertAdjacentHTML('afterend', field('optionalAttendees', tr('Необязательные участники · email через запятую'), optional));

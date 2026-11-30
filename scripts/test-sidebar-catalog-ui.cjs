@@ -29,7 +29,7 @@ app.whenReady().then(async () => {
   await wc.executeJavaScript(`(async () => {
     eventModal(new Date()); const form=document.querySelector('#event-form');
     const event=window.asterDemo.events.find(event=>event.id==='demo-event-3');
-    form.elements.start.value=localDate(event.start); form.elements.end.value=localDate(event.end); form.elements.attendees.value='';
+    setMeetingTime(form, 'start', localDate(event.start)); setMeetingTime(form, 'end', localDate(event.end)); form.elements.attendees.value='';
     await runPlanner(form.querySelector('[data-action=planner-check]'));
   })()`);
   assert.equal(await wc.executeJavaScript('Boolean(document.querySelector(".planner-verdict.busy"))'), true);
@@ -116,6 +116,16 @@ app.whenReady().then(async () => {
   assert.equal(await wc.executeJavaScript('document.querySelector("#event-form").elements.location.value'), 'https://service.example.test/room');
   assert.equal(await wc.executeJavaScript('document.querySelector("#event-form").elements.body.value'), 'Повестка встречи\n\nСсылка: https://service.example.test/room');
   assert.equal(await wc.executeJavaScript('document.querySelector("#meeting-module-status").textContent'), 'Ссылка на комнату добавлена в новую встречу.');
+  const chosenStart = '2026-11-30T12:21:00.000Z';
+  assert.deepEqual(await wc.executeJavaScript(`(() => {
+    const form = document.querySelector('#event-form');
+    const previousConfirm = window.confirm;
+    window.confirm = () => true;
+    try {
+      receiveModuleAction({ id: 'fictional.module', sessionId: 'fictional-module-session', method: 'meeting.patchDraft', editorId: form.dataset.moduleEditor, input: { start: '${chosenStart}' } });
+    } finally { window.confirm = previousConfirm; }
+    return [moduleDraft(form).start, form.querySelector('[data-meeting-time=start] [data-minute]').value];
+  })()`), [chosenStart, '21']);
   await capture('meeting-room.png');
   await wc.executeJavaScript(`api=async()=>({error:true,message:'Сначала настройте вход в сервис в разделе «Модули».'}); handleModuleAction(document.querySelector('#meeting-module-contributions button'))`);
   assert.equal(await wc.executeJavaScript('document.querySelector("#meeting-module-status").getAttribute("role")'), 'alert');

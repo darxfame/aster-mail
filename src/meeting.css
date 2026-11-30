@@ -281,6 +281,10 @@ body.dark .event-card.event-accepted{background:#244637;color:#b2e0c5;border-col
 .bottom-dock .view-tab svg { width:20px; height:20px; }
 .field>span,.form-note,.meeting-properties,.meeting-person small,.meeting-person span,.meeting-status { font-size:12px; line-height:1.55; }
 .field input,.field select,.field textarea { font-size:14px; min-height:36px; }
+.meeting-times { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,242px),1fr)); gap:0 14px; }
+.meeting-date-time-controls { display:grid; grid-template-columns:minmax(0,1fr) 52px auto 52px; align-items:center; gap:4px; }
+.meeting-date-time-controls input { min-width:0; }
+.meeting-date-time-controls select { padding-inline:6px; }
 .reader-replies .secondary,.reader-toolbar .back-to-list { font-size:12px; }
 .meeting-when span,.meeting-person strong,.meeting-toolbar .secondary { font-size:13px; }
 .meeting-toolbar { gap:10px; }

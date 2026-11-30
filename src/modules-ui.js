@@ -116,7 +116,10 @@ function receiveModuleAction(data) {
   if (!form || form.dataset.editing === 'true' || data.method === 'meeting.patchDraft' && data.editorId !== form.dataset.moduleEditor) return;
   const entries = Object.entries(data.input).map(([key, value]) => [key, ['start', 'end'].includes(key) ? T.wall(value, timeZone).slice(0, 16) : value]);
   if (entries.some(([key, value]) => form.elements[key]?.value && form.elements[key].value !== value && !(key === 'body' && value.startsWith(form.elements[key].value + '\n\n'))) && !confirm(tr('Модуль предлагает заменить заполненные поля встречи. Применить?'))) return;
-  for (const [key, value] of entries) if (form.elements[key]) form.elements[key].value = value;
+  for (const [key, value] of entries) {
+    if (key === 'start' || key === 'end') setMeetingTime(form, key, value);
+    else if (form.elements[key]) form.elements[key].value = value;
+  }
   markModalDirty();
 }
 async function syncModuleMounts() {

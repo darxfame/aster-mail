@@ -466,8 +466,6 @@ body.dark .planner-verdict.free, body.dark .planner-people .availability.free { 
   .compose-dialog .compose-editor { min-height: 96px; }
   .compose-dialog .editor-expanded .compose-editor { min-height: 45dvh; }
   .meeting-create-dialog .modal-body, .mail-search-dialog .modal-body { padding: 2px 14px 10px; }
-  #event-form .form-row { flex-direction: row; gap: 8px; }
-  #event-form .form-row input { min-width: 0; }
   #event-form .field, #mail-search-form .field { margin-block: 7px; }
 }
 @media (max-height: 320px) {
