@@ -35,6 +35,7 @@ function updateCurrentTime() {
   }
   currentSystemZone = resolved;
   const now = Date.now();
+  updateDayRhythmTime(now);
   document.querySelectorAll('.timeline-track').forEach(track => {
     const line = track.querySelector('.timeline-now'), start = Date.parse(track.dataset.start), end = Date.parse(track.dataset.end);
     line.hidden = now < start || now >= end;

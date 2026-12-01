@@ -23,13 +23,25 @@ function daySummaryDuration(minutes) {
   const value = Math.round(minutes);
   return value >= 60 ? `${Math.floor(value / 60)} ${tr('ч')}${value % 60 ? ` ${value % 60} ${tr('мин')}` : ''}` : `${value} ${tr('мин')}`;
 }
+function updateDayRhythmTime(now) {
+  const track = $('.day-rhythm .day-track');
+  if (!track) return;
+  const marker = track.querySelector('.day-now');
+  const start = Number(track.dataset.start), end = Number(track.dataset.end);
+  marker.hidden = now < start || now >= end;
+  const label = marker.hidden ? '' : `${tr('Текущее время')}: ${time(now)}`;
+  if (!marker.hidden) marker.style.setProperty('--day-now', `${100 * (now - start) / (end - start)}%`);
+  marker.title = label;
+  track.setAttribute('aria-label', label ? `${track.dataset.occupancy}. ${label}` : track.dataset.occupancy);
+}
 function renderDaySummary() {
   if (state.view !== 'mail' || state.selected || !$('#reader')) return;
   const showStats = showDaySection('stats'), showMail = showDaySection('mail'), showCalendar = showDaySection('calendar'), showRhythm = showDaySection('rhythm');
   const showOverview = showStats || showMail || showCalendar || showRhythm, note = daySummaryNote();
   const current = daySummary?.scope === daySummaryScope() ? daySummary : null;
   const calendar = current?.calendar;
-  const day = calendar ? window.asterDaySummary.day(calendar.events, Date.now(), timeZone, notificationPreferences.workSchedule, state.account?.username || '') : null;
+  const now = Date.now();
+  const day = calendar ? window.asterDaySummary.day(calendar.events, now, timeZone, notificationPreferences.workSchedule, state.account?.username || '') : null;
   const mail = current?.mail;
   const loading = tr('Загрузка…'), unavailable = tr('Нет данных');
   const mailStatus = mail ? mail.total ?? `${mail.items.length}${mail.more ? '+' : ''}` : current?.mailError ? '—' : '…';
@@ -45,13 +57,14 @@ function renderDaySummary() {
   const blocks = day?.segments;
   const lanes = ['organized', 'accepted', 'pending', 'declined'];
   const legend = `<div class="calendar-legend day-legend" aria-label="${tr('Цвета встреч')}"><span class="organized">${tr('Вы организатор')}</span><span class="accepted">${tr('Принято')}</span><span class="pending">${tr('Без ответа / под вопросом')}</span><span class="declined">${tr('Отклонено')}</span></div>`;
-  const rhythm = day ? day.working ? `<div class="day-section-heading"><h3>${tr('Ритм дня')}</h3><span>${rhythmLabel} ${day.percent}% · ${esc(time(day.workStart))}–${esc(time(day.workEnd))}</span></div><div class="day-track" role="img" aria-label="${esc(`${occupancyLabel}: ${daySummaryDuration(day.scheduledMinutes)}`)}">${blocks.map(block => `<span class="day-block ${block.kind}" style="top:${lanes.indexOf(block.kind) * 7}px;left:${100 * (block.start - day.workStart) / (day.workEnd - day.workStart)}%;width:${100 * (block.end - block.start) / (day.workEnd - day.workStart)}%"></span>`).join('')}</div><div class="day-ticks">${Array.from({ length: 5 }, (_, i) => `<span>${esc(time(day.workStart + (day.workEnd - day.workStart) * i / 4))}</span>`).join('')}</div>${legend}<p class="day-window">${day.longest ? `${tr('Самое длинное окно:')} <strong>${esc(time(day.longest.start))}–${esc(time(day.longest.end))}</strong> · ${daySummaryDuration((day.longest.end - day.longest.start) / 60000)}` : Date.now() >= day.workEnd ? tr('Рабочий день завершён') : tr('До конца рабочего дня нет свободных окон.')}</p>` : `<h3>${tr('Ритм дня')}</h3><p class="day-note">${tr('Нерабочий день')}</p>` : `<h3>${tr('Ритм дня')}</h3><p class="day-note">${current?.calendarError ? unavailable : tr('Загружаем календарь…')}</p>`;
+  const rhythm = day ? day.working ? `<div class="day-section-heading"><h3>${tr('Ритм дня')}</h3><span>${rhythmLabel} ${day.percent}% · ${esc(time(day.workStart))}–${esc(time(day.workEnd))}</span></div><div class="day-track" role="img" data-start="${day.workStart}" data-end="${day.workEnd}" data-occupancy="${esc(`${occupancyLabel}: ${daySummaryDuration(day.scheduledMinutes)}`)}">${blocks.map(block => `<span class="day-block ${block.kind}" style="top:${lanes.indexOf(block.kind) * 7}px;left:${100 * (block.start - day.workStart) / (day.workEnd - day.workStart)}%;width:${100 * (block.end - block.start) / (day.workEnd - day.workStart)}%"></span>`).join('')}<span class="day-now" hidden></span></div><div class="day-ticks">${Array.from({ length: 5 }, (_, i) => `<span>${esc(time(day.workStart + (day.workEnd - day.workStart) * i / 4))}</span>`).join('')}</div>${legend}<p class="day-window">${day.longest ? `${tr('Самое длинное окно:')} <strong>${esc(time(day.longest.start))}–${esc(time(day.longest.end))}</strong> · ${daySummaryDuration((day.longest.end - day.longest.start) / 60000)}` : now >= day.workEnd ? tr('Рабочий день завершён') : tr('До конца рабочего дня нет свободных окон.')}</p>` : `<h3>${tr('Ритм дня')}</h3><p class="day-note">${tr('Нерабочий день')}</p>` : `<h3>${tr('Ритм дня')}</h3><p class="day-note">${current?.calendarError ? unavailable : tr('Загружаем календарь…')}</p>`;
   const shortcuts = showDaySection('shortcuts') ? `<section class="day-shortcuts"><h3>${tr('Быстрые действия')}</h3><div>${[['compose', 'Написать письмо'], ['day-calendar', 'Открыть календарь'], ['mail-reminders', 'Напоминания о письмах'], ['waiting-replies', 'Жду ответа']].map(([action, label]) => `<button type="button" class="secondary" data-action="${action}">${tr(label)}</button>`).join('')}</div></section>` : '';
   const markup = `<section class="day-summary" aria-label="${tr('Ваш день')}"><header class="day-header"><div>${showOverview ? `<p class="day-date">${esc(dateFormat(new Date(), { weekday: 'long', day: 'numeric', month: 'long' }))}</p>` : ''}<h2>${tr('Ваш день')}</h2></div><button type="button" class="icon-button back-to-list" data-action="back-to-list" aria-label="${tr('К письмам')}" title="${tr('К письмам')}">${icon('reply')}</button></header>${note ? `<p class="day-personal-note">${esc(note)}</p>` : ''}${shortcuts}${showStats ? `<div class="day-stats"><div><strong>${esc(mailStatus)}</strong><span>${tr('Новых писем')}</span></div><div><strong>${calendarStatus}</strong><span>${tr('Встреч сегодня')}</span></div><div><strong title="${tr('В рабочие часы')}">${esc(busyStatus)}</strong><span>${occupancyLabel}</span></div><div><strong title="${day?.next ? esc(daySummaryDuration((day.next.end - day.next.start) / 60000)) : tr('До конца рабочего дня нет свободных окон.')}">${esc(freeStatus)}</strong><span>${tr('Ближайшее окно')}</span></div></div>` : ''}${showMail || showCalendar ? `<div class="day-columns" data-single="${showMail !== showCalendar}">${showMail ? `<section><div class="day-section-heading"><h3>${icon('mail')}${tr('В новых письмах')}</h3><button type="button" class="day-link" data-action="day-inbox">${tr('Все')} ${icon('chevron')}</button></div>${preview || `<p class="day-note">${mail ? tr('Новых писем нет') : current?.mailError ? unavailable : loading}</p>`}</section>` : ''}${showCalendar ? `<section><div class="day-section-heading"><h3>${icon('calendar')}${tr('Далее по плану')}</h3><button type="button" class="day-link" data-action="day-calendar" aria-label="${tr('Открыть календарь')}" title="${tr('Открыть календарь')}">${icon('chevron')}</button></div>${upcoming || `<p class="day-note">${day ? tr('Нет ближайших встреч на 7 дней') : current?.calendarError ? unavailable : tr('Загружаем календарь…')}</p>`}</section>` : ''}</div>` : ''}${showRhythm ? `<section class="day-rhythm">${rhythm}</section>` : ''}${showOverview ? `<footer class="day-footer"><span>${showStats || showCalendar || showRhythm ? `${esc(T.zone(timeZone))} · ${tr('По загруженному календарю')}` : ''}</span><span>${stale ? tr('Часть данных не обновлена. Повторим при восстановлении связи.') : current?.updated ? `${tr('Обновлено')} ${esc(time(current.updated))}` : tr('Обновление…')}</span></footer>` : ''}</section>`;
   // Background updates may replace the summary, never a mounted message or composer.
   const reader = $('#reader'), scroll = reader.querySelector('.day-summary')?.scrollTop || 0;
   const focused = reader.contains(document.activeElement) ? { ...document.activeElement.dataset } : null;
   reader.innerHTML = markup;
+  if (showRhythm) updateDayRhythmTime(now);
   reader.querySelector('.day-summary').scrollTop = scroll;
   if (focused) [...reader.querySelectorAll('button')].find(button => Object.entries(focused).every(([key, value]) => button.dataset[key] === value))?.focus({ preventScroll: true });
 }

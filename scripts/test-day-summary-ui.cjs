@@ -43,6 +43,22 @@ app.whenReady().then(async () => {
     assert.equal(await js('document.querySelectorAll(".day-stats strong")[2].textContent'), '2 ч');
     assert.equal(await js('document.querySelectorAll(".day-track .day-block").length'), 3, 'Overlapping categories remain visible in separate lanes');
     assert.equal(await js('document.querySelector(".day-rhythm").textContent.includes("25%")'), true);
+    assert.equal(await js('document.querySelectorAll(".day-track .day-now").length'), 1);
+    const rhythmTime = minute => js(`(() => {
+      const now = Date.now;
+      Date.now = () => +window.asterWorkSchedule.at(new Date(), ${minute}, timeZone);
+      try { updateCurrentTime(); } finally { Date.now = now; }
+      const track = document.querySelector('.day-track'), marker = track.querySelector('.day-now');
+      return { hidden: marker.hidden, position: marker.style.getPropertyValue('--day-now'), label: track.getAttribute('aria-label') };
+    })()`);
+    assert.equal((await rhythmTime(539)).hidden, true);
+    assert.equal((await rhythmTime(540)).position, '0%');
+    const midday = await rhythmTime(780);
+    assert.equal(midday.hidden, false);
+    assert.equal(midday.position, '50%');
+    assert.match(midday.label, /Текущее время: 13:00/);
+    assert.equal((await rhythmTime(900)).position, '75%');
+    assert.equal((await rhythmTime(1020)).hidden, true);
     await js(`(() => {
       const at = minute => window.asterWorkSchedule.at(new Date(), minute, timeZone);
       window.originalSummaryDay = window.asterDaySummary.day;
@@ -68,6 +84,12 @@ app.whenReady().then(async () => {
     for (const theme of ['light', 'dark']) {
       await js(`state.theme=${JSON.stringify(theme)};applyTheme();renderDaySummary();void 0`);
       await new Promise(resolve => setTimeout(resolve, 100));
+      await rhythmTime(630);
+      assert.equal(await js(`(() => {
+        const track = document.querySelector('.day-track'), marker = track.querySelector('.day-now');
+        const bounds = track.getBoundingClientRect(), line = marker.getBoundingClientRect();
+        return line.height === bounds.height && Math.abs(line.left + line.width / 2 - bounds.left - bounds.width * 0.1875) < 1;
+      })()`), true, 'Current-time line spans the meeting lanes at the correct position');
       assert.equal(await js('document.querySelector(".day-summary").scrollWidth<=document.querySelector(".day-summary").clientWidth'), true);
       assert.equal(await js('(() => {const values=[...document.querySelectorAll(".day-stats strong")].map(el=>el.getBoundingClientRect().top);return values.length===4 && Math.max(...values)-Math.min(...values)<1;})()'), true, 'All four values share a compact baseline');
       assert.equal(await js('document.querySelector(".day-stats").getBoundingClientRect().height<65'), true, 'Summary metrics use two compact lines');
