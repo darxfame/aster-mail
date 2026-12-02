@@ -149,7 +149,7 @@ test('pending object pages are discarded after navigation or account retirement'
   const group = { items: [{ id: 'first' }], nextOffset: 50 };
   const state = { generation: 1, query: 'old', searchObjects: { calendar: group } };
   const context = renderer({ state, api: () => new Promise(resolve => { finish = resolve; }), renderMessages() { renders++; } });
-  const pending = context.moreSearchObjects({ dataset: { kind: 'calendar' } });
+  const pending = context.moreSearchObjects('calendar');
   state.generation++; state.query = 'new'; state.searchObjects = null;
   finish({ items: [{ id: 'stale' }], more: false }); await pending;
   assert.equal(state.searchObjects, null); assert.equal(renders, 0);

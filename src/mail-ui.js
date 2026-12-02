@@ -304,7 +304,7 @@ async function moveDroppedMail(id, destination) {
   if (readingMessages.has(id)) await readingMessages.get(id);
   if (state.demo) window.asterDemo.messages.find(item => item.id === id).folder = destination;
   else await api('move', { ref: ref(message), folder: destination });
-  await loadView(false, { preserveMailPosition: true });
+  await loadView({ preserveMailPosition: true });
   if (!$('#modal').open) ruleAfterMove(snapshot, destination); else toast(tr('Письмо перемещено'));
 }
 
@@ -391,9 +391,6 @@ async function receiveMailboxChange(snapshot) {
     const list = $('#messages'), scroll = list.scrollTop;
     state.messages = page.items; state.more = page.more; state.offset = page.nextOffset ?? page.items.length;
     renderMessages(); list.scrollTop = scroll;
-    const more = document.querySelector('.mail-list .load-more');
-    if (more) more.hidden = !state.more;
-    else if (state.more) list.insertAdjacentHTML('afterend', tr('<button class="secondary load-more" data-action="more">Загрузить ещё</button>'));
     // The reader and any open compose dialog remain mounted, even after a move.
   } catch { /* Keep the current list usable; ordinary reads can refresh it later. */ }
 }
@@ -407,26 +404,25 @@ async function receiveInbox(snapshot) {
   if (inbox && snapshot.inbox && (inbox.unread !== snapshot.inbox.unread || inbox.total !== snapshot.inbox.total)) {
     Object.assign(inbox, snapshot.inbox); renderSidebar();
   }
-  if (mailRefreshPending || state.mailLoading || state.view !== 'mail' || state.query || !$('#messages')) return;
+  if (mailRefreshPending || state.mailLoading || state.pageLoading === generation || state.view !== 'mail' || state.query || !$('#messages')) return;
   const current = () => account === state.account && generation === state.generation && epoch === mailWriteEpoch && !mailboxWriting();
+  const messages = state.messages;
   mailRefreshPending = true;
   try {
     const inboxOpen = ['inbox', inbox?.id].includes(state.folder);
     const page = inboxOpen && state.filter === 'all' ? snapshot.page : await api('messages', { folder: state.folder, filter: state.filter, offset: 0, refresh: true });
-    if (!current() || !$('#messages')) return;
-    const next = mergeInboxPage(state.messages, page);
-    if (JSON.stringify(next) !== JSON.stringify(state.messages) || state.more !== page.more) {
+    if (!current() || state.pageLoading === generation || state.messages !== messages || !$('#messages')) return;
+    const next = mergeInboxPage(messages, page);
+    const more = next.length > page.items.length ? state.more : page.more;
+    if (JSON.stringify(next) !== JSON.stringify(messages) || state.more !== more) {
       const list = $('#messages'), atTop = list.scrollTop < 2;
       const anchor = [...list.querySelectorAll('.message-row')].find(row => row.getBoundingClientRect().bottom > list.getBoundingClientRect().top);
       const anchorId = anchor?.dataset.id, top = anchor?.getBoundingClientRect().top;
-      state.messages = next; state.offset = next.length; state.more = page.more;
+      state.messages = next; state.offset = next.length; state.more = more;
       renderMessages();
       const remaining = [...list.querySelectorAll('.message-row')].find(row => row.dataset.id === anchorId);
       if (atTop) list.scrollTop = 0;
       else if (remaining) list.scrollTop += remaining.getBoundingClientRect().top - top;
-      const more = document.querySelector('.mail-list .load-more');
-      if (more) more.hidden = !state.more;
-      else if (state.more) list.insertAdjacentHTML('afterend', tr('<button class="secondary load-more" data-action="more">Загрузить ещё</button>'));
       $('#status').textContent = `${tr("Обновлено")} ${time(new Date())} ${tr("· Прямое подключение к Exchange")}`;
     }
     const selected = state.selected;
@@ -554,22 +550,34 @@ function renderSearchObjects() {
     if (!group || kind === 'mail' && !group.error) return '';
     const label = { calendar: tr('Календарь'), contacts: tr('Личные контакты'), mail: tr('Письма') }[kind];
     const rows = kind === 'mail' ? '' : group.items.map((item, index) => `<button type="button" class="search-object" data-action="search-object" data-kind="${kind}" data-index="${index}">${icon(kind === 'calendar' ? 'calendar' : 'people')}<span><strong>${esc(item.title || item.name || item.email || tr('Без названия'))}</strong><small>${esc(kind === 'calendar' ? `${item.start ? dateFormat(item.start, { day: 'numeric', month: 'long', year: 'numeric' }) + ' · ' + time(item.start) : tr('Дата не указана')}${item.recurring ? tr(' · Повторяется') : ''} · ${item.location || ''}` : [item.email, item.company].filter(Boolean).join(' · '))}</small></span></button>`).join('');
-    return `<details class="search-object-group" data-search-kind="${kind}" ${group.expanded || !state.messages.length || group.error ? 'open' : ''}><summary>${label}${kind === 'mail' ? '' : ` · ${group.items.length}${group.more ? '+' : ''}`}</summary>${rows}${group.error ? `<p class="search-source-error" role="status">${tr("Поиск не завершён:")} ${esc(errorText(group.error, 'search'))}</p><button type="button" class="secondary" data-action="search-more-objects" data-kind="${kind}">${tr("Повторить")}</button>` : !group.items.length ? tr('<p class="form-note">Совпадений нет</p>') : ''}${group.more && !group.error ? `<button type="button" class="secondary" data-action="search-more-objects" data-kind="${kind}">${tr("Ещё:")} ${label.toLowerCase()}</button>` : ''}</details>`;
+    return `<details class="search-object-group" data-search-kind="${kind}" ${(group.expanded ?? (!state.messages.length || Boolean(group.error))) ? 'open' : ''}><summary data-search-summary="${kind}">${label}${kind === 'mail' ? '' : ` · ${group.items.length}${group.more ? '+' : ''}`}</summary>${rows}${group.error ? `<p class="search-source-error" role="status">${tr("Поиск не завершён:")} ${esc(errorText(group.error, 'search'))}</p><button type="button" class="secondary" data-action="search-more-objects" data-kind="${kind}" ${searchObjectReads.has(group) ? 'disabled' : ''}>${tr("Повторить")}</button>` : !group.items.length ? tr('<p class="form-note">Совпадений нет</p>') : ''}${group.more && !group.error ? pageEnd(kind) : ''}</details>`;
   }).join('');
 }
-async function moreSearchObjects(button) {
-  const kind = button.dataset.kind;
+const searchObjectReads = new WeakSet();
+async function moreSearchObjects(kind) {
   if (kind === 'mail') return loadView();
   const group = state.searchObjects?.[kind], generation = state.generation, query = state.query;
-  if (!group || !['calendar', 'contacts'].includes(kind)) return;
-  button.disabled = true;
+  if (!group || searchObjectReads.has(group) || !['calendar', 'contacts'].includes(kind)) return;
+  searchObjectReads.add(group);
+  const retry = group.error && $(`[data-action="search-more-objects"][data-kind="${kind}"]`);
+  if (retry) retry.disabled = true;
+  const offset = group.nextOffset ?? 0;
+  const current = () => generation === state.generation && query === state.query && group === state.searchObjects?.[kind];
   try {
-    const result = await api('search', { kind, query, offset: group.nextOffset || 0 });
-    if (generation !== state.generation || query !== state.query || group !== state.searchObjects?.[kind]) return;
+    const result = await api('search', { kind, query, offset });
+    if (!current()) return;
     const items = new Map([...group.items, ...result.items].map(item => [item.id, item]));
-    state.searchObjects[kind] = { ...result, items: [...items.values()], expanded: true };
-  } catch (error) { if (generation === state.generation && group === state.searchObjects?.[kind]) group.error = errorText(error); }
-  finally { if (generation === state.generation) renderMessages(); }
+    const nextOffset = result.nextOffset ?? offset + result.items.length;
+    Object.assign(group, result, { items: [...items.values()], nextOffset, more: result.more && nextOffset > offset, error: null });
+  } catch (error) { if (current()) group.error = errorText(error); }
+  finally {
+    searchObjectReads.delete(group);
+    if (current()) {
+      const restorePosition = preserveMailListPosition($('#messages'));
+      renderMessages();
+      restorePosition();
+    }
+  }
 }
 
 let preferredMailListWidth = 340, mailListDrag = null;

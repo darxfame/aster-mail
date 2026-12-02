@@ -88,8 +88,9 @@ app.whenReady().then(async () => {
     assert.equal(await js('document.querySelectorAll(".contact-history-message").length'), 50);
     assert.equal(await js('Boolean(document.querySelector("[data-history-id=wrong-address]"))'), false);
     assert.equal(await js('originalReader===document.querySelector("#reader")'), true);
-    assert.equal(await js('Boolean(document.querySelector("[data-history-more]").hidden)'), false);
-    await js(`document.querySelector('[data-history-more]').click()`); await waitFor('document.querySelectorAll(".contact-history-message").length>50');
+    assert.equal(await js('Boolean(document.querySelector("[data-history-more]"))'), false);
+    await js(`const dialog=$('#modal');dialog.scrollTop=dialog.scrollHeight-dialog.clientHeight-300`);
+    await waitFor('document.querySelectorAll(".contact-history-message").length>50');
 
     for (const [width, scale] of [[1280, 1], [1280, 2], [640, 1]]) {
       window.setSize(width, 850); window.webContents.setZoomFactor(scale); await new Promise(resolve => setTimeout(resolve, 100));
@@ -107,10 +108,9 @@ app.whenReady().then(async () => {
     await js(`document.querySelector('#modal').close();openContactCard({name:'Second',email:'two@example.com'});pendingHistory[0]({items:[{id:'late',subject:'Wrong person',date:new Date().toISOString(),from:{name:'Wrong',email:'one@example.com'},role:'from'}],nextOffset:50,more:false,checked:1})`);
     await waitFor('pendingHistory.length===2');
     assert.equal(await js('document.querySelectorAll(".contact-history-message").length'), 0);
-    await js(`pendingHistory[1]({items:[{id:'second',subject:'<img src=x onerror=alert(1)>',date:new Date().toISOString(),from:{name:'Second',email:'two@example.com'},role:'to'}],nextOffset:50,more:true,checked:1})`);
+    await js(`api=async()=>{throw Object.assign(new Error('Access denied'),{userFacing:true});};pendingHistory[1]({items:[{id:'second',subject:'<img src=x onerror=alert(1)>',date:new Date().toISOString(),from:{name:'Second',email:'two@example.com'},role:'to'}],nextOffset:50,more:true,checked:1})`);
     await waitFor('Boolean(document.querySelector("[data-history-id=second]"))');
     assert.equal(await js('Boolean(document.querySelector(".contact-history img"))'), false);
-    await js(`api=async()=>{throw Object.assign(new Error('Access denied'),{userFacing:true});};document.querySelector('[data-history-more]').click()`);
     await waitFor('document.querySelector(".contact-history [role=alert]").textContent.includes("Access denied")');
     assert.equal(await js('document.querySelectorAll(".contact-history-message").length'), 1);
     await js(`api=async(operation)=>{if(operation==='message')return new Promise(resolve=>{window.finishOriginal=resolve;});return {items:[]};};document.querySelector('[data-history-id=second]').click()`); await waitFor('Boolean(window.finishOriginal)');

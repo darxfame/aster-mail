@@ -151,10 +151,14 @@ app.whenReady().then(async () => {
     assert.deepEqual(await js('importanceWrites.map(write=>[write.field,write.value])'),[['Importance','High'],['Importance','Normal']]);
 
     await js(`(async()=>{loadView=loadBefore;
+      state.folder='inbox';
       const template=state.messages[0];
       window.mailbox=Array.from({length:80},(_,index)=>({...template,id:'scroll-'+index,subject:'Message '+index,read:true,conversationId:null,meeting:null}));
+      window.pageReads=[];
       api=async(operation,data)=>{
         if(operation==='messages'){
+          pageReads.push(data.offset);
+          if (data.offset === 50 && !window.finishOlderMail) await new Promise(resolve => { window.finishOlderMail = resolve; });
           return {items:structuredClone(mailbox.slice(data.offset,data.offset+50)),more:data.offset+50<mailbox.length};
         }
         if(operation==='message') return structuredClone(mailbox.find(message=>message.id===data.id));
@@ -165,7 +169,44 @@ app.whenReady().then(async () => {
         }
         if(operation==='folders'||operation==='calendar') return [];
         return null;
-      }; await loadView(); await loadView(true);})()`);
+      }; await loadView();
+      await openMessage('scroll-10', state.generation, {markRead:false});
+      window.readerBeforePaging = $('#reader');
+      const list = $('#messages');
+      list.scrollTop = list.scrollHeight - list.clientHeight - 300;
+    })()`);
+    await waitFor('Boolean(window.finishOlderMail)');
+    assert.deepEqual(await js('pageReads.filter(offset => offset > 0)'), [50], 'The next page is requested once before reaching the bottom');
+    assert.equal(await js('Boolean($(".load-more"))'), false);
+    await js(`
+      window.firstVisiblePosition = (list, selector) => {
+        const viewport = list.getBoundingClientRect();
+        const row = [...list.querySelectorAll(selector)].find(row => {
+          const bounds = row.getBoundingClientRect();
+          return bounds.bottom > viewport.top && bounds.top < viewport.bottom;
+        });
+        return {id:row.dataset.id, top:row.getBoundingClientRect().top - viewport.top};
+      };
+      $('#messages').scrollTop += 100;
+      window.beforePaging = firstVisiblePosition($('#messages'), '.message-row');
+      finishOlderMail();
+    `);
+    await waitFor('state.messages.length === 80');
+    assert.equal(await js('$("#reader") === readerBeforePaging && state.selected.id === "scroll-10"'), true);
+    async function assertPosition(list, selector, before) {
+      const expected = await js(before);
+      const actual = await js(`firstVisiblePosition($(${JSON.stringify(list)}), ${JSON.stringify(selector)})`);
+      assert.equal(actual.id, expected.id);
+      assert.ok(Math.abs(actual.top - expected.top) < 2, `${actual.id} moved from ${expected.top} to ${actual.top}`);
+    }
+    await assertPosition('#messages', '.message-row', 'beforePaging');
+    await js(`
+      window.beforePoll = firstVisiblePosition($('#messages'), '.message-row');
+      mailbox.unshift({...mailbox[0],id:'new-at-top'});
+      receiveInbox({sessionId:state.account.sessionId,page:{items:structuredClone(mailbox.slice(0,50)),more:true}});
+    `);
+    assert.equal(await js('state.messages[0].id === "new-at-top" && state.messages.length === 81 && !state.more'), true);
+    await assertPosition('#messages', '.message-row', 'beforePoll');
     for (const [target, anchor, action, compact] of [
       ['scroll-55', 'scroll-56', 'handleAction(document.querySelector("[data-action=delete]"))'],
       ['scroll-56', 'scroll-57', 'runMailBatch("trash", undefined, [target])'],
@@ -190,7 +231,29 @@ app.whenReady().then(async () => {
     }
     await js("state.folder='archive'; loadView()");
     assert.equal(await js("document.querySelector('#messages').scrollTop"),0);
-    console.log('PASS: modifier-click and Shift selection, right-click/keyboard menus, fresh read/unread keys, preserved reader, viewport placement, stale navigation, no uncertain-write retry, and preserved scroll after trash.');
+    await js(`(() => {
+      state.view='contacts';
+      window.contactReads=[];
+      const contacts=Array.from({length:85}, (_,index)=>({id:'person-'+index,name:'Person '+index,email:'person'+index+'@example.com'}));
+      api=async(operation,data)=>{
+        if (operation === 'contacts') {
+          contactReads.push(data.offset);
+          return data.offset ? {items:contacts.slice(50),more:false} : {items:contacts.slice(0,50),more:true,nextOffset:75};
+        }
+        return [];
+      };
+      return loadView();
+    })()`);
+    assert.deepEqual(await js('contactReads'), [0]);
+    await js(`
+      const list=$('.contacts-view');
+      list.scrollTop=list.scrollHeight-list.clientHeight-300;
+      window.beforeContacts = firstVisiblePosition(list, '.contact-card');
+    `);
+    await waitFor('$(".contacts-grid").children.length === 85');
+    assert.deepEqual(await js('contactReads'), [0, 75]);
+    await assertPosition('.contacts-view', '.contact-card', 'beforeContacts');
+    console.log('PASS: mail context actions, preserved reader and scroll after paging, inbox poll, trash and contact paging.');
   } finally {
     window?.destroy();
     await fs.rm(profile,{recursive:true,force:true,maxRetries:3}).catch(error=>{

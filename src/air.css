@@ -146,7 +146,6 @@ body.custom-theme :is(.search-box input, .field input)::placeholder { color: var
 .mail-list .message-row .unread-dot { left: 2px; top: 15px; width: 4px; height: 4px; box-shadow: none; }
 .mail-list .message-quick-actions { padding: 3px 3px 2px 0; gap: 2px; }
 .mail-list .message-quick-actions .icon-button { width: 28px; height: 28px; min-width: 28px; min-height: 28px; }
-.mail-list .load-more { min-height: 30px; margin: 4px 12px 8px; padding: 5px 10px; font-size: 12px; }
 @media (pointer: coarse) {
   .mail-list .message-quick-actions .icon-button { min-width: 44px; min-height: 44px; }
 }

@@ -107,14 +107,30 @@ app.whenReady().then(async () => {
     await waitFor('!state.mailLoading');
     assert.equal(await js('state.mailSearch.criteria.from'), 'Анна');
     assert.equal(await js('state.mailSearch.criteria.folder'), 'sentitems');
-    await js(`(() => {state.demo=false;state.account={sessionId:'fictional',server:'https://mail.example.com',username:'fictional'};state.mailSearch={query:'from:"fictional@example.com"',criteria:{folder:'inbox'}};state.query=state.mailSearch.query;window.searchCalls=[];api=async(operation,data)=>{if(operation!=='search')return {};searchCalls.push(data);return {items:[{...fixture,id:searchCalls.length===1?'first-match':'older-match'}],more:searchCalls.length===1,nextOffset:searchCalls.length===1?120:121}};})()`);
+    await js(`(() => {state.demo=false;state.account={sessionId:'fictional',server:'https://mail.example.com',username:'fictional'};state.mailSearch={query:'from:"fictional@example.com"',criteria:{folder:'inbox'}};state.query=state.mailSearch.query;window.searchCalls=[];api=async(operation,data)=>{if(operation!=='search')return operation==='calendar'?[]:{items:[],more:false};searchCalls.push(data);return {items:[{...fixture,id:searchCalls.length===1?'first-match':'older-match'}],more:searchCalls.length===1,nextOffset:searchCalls.length===1?120:121}};})()`);
     await js('loadView()');
-    assert.equal(await js('state.offset'), 120);
-    await js('loadView(true)');
+    await waitFor('state.offset === 121');
     assert.equal(await js('searchCalls.length'), 2);
     assert.equal(await js('searchCalls[1].offset'), 120);
     assert.equal(await js('searchCalls.every(call=>call.folder==="inbox" && call.kind==="mail")'), true);
     assert.equal(await js('state.messages[1].id'), 'older-match');
+    // Expanded object groups page independently, even when the mail group has ended.
+    await js(`(async () => {
+      state.mailSearch=null; state.query='fictional global search'; window.objectCalls=[];
+      api=async(operation, {kind,offset}) => {
+        if (operation!=='search') return operation==='calendar'?[]:{items:[],more:false};
+        objectCalls.push([kind,offset]);
+        if (kind==='mail') return {items:[fixture],more:false};
+        return {items:[{id:kind+offset,name:kind,title:kind}],more:offset===0,nextOffset:offset===0?50:51};
+      };
+      await loadView();
+    })()`);
+    assert.deepEqual(await js('objectCalls'), [['mail',0],['calendar',0],['contacts',0]]);
+    assert.deepEqual(await js('[...document.querySelectorAll("[data-search-kind]")].map(group=>group.dataset.searchKind)'), ['calendar', 'contacts']);
+    await js(`$('[data-search-kind="calendar"] summary').click(); $('[data-search-kind="contacts"] summary').click()`);
+    await waitFor('state.searchObjects.calendar.items.length === 2 && state.searchObjects.contacts.items.length === 2');
+    assert.deepEqual(await js('objectCalls.slice(3).sort()'), [['calendar',50],['contacts',50]]);
+    assert.equal(await js('Boolean($("[data-page-end], [data-action=search-more-objects], .load-more"))'), false);
     await js('document.querySelector("#search").focus()');
     await fs.writeFile(path.join(output, 'search-menu.png'), (await window.webContents.capturePage()).toPNG());
     // A superseded scoped search cannot repaint a different folder, even if it completes later.

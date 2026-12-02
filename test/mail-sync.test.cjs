@@ -24,7 +24,7 @@ test('background inbox snapshot updates list and count while keeping the open re
   await r.context.receiveInbox(snapshot); assert.equal(r.renders,1);
 });
 test('old accounts, another folder, search, mailbox writes and pending page loads do not replace current mail',async()=>{
-  for(const change of [{account:{sessionId:'other'}},{query:'search'},{mailLoading:1},{view:'contacts'}]) {
+  for(const change of [{account:{sessionId:'other'}},{query:'search'},{mailLoading:1},{pageLoading:1},{view:'contacts'}]) {
     const r=renderer(); Object.assign(r.state,change); await r.context.receiveInbox(snapshot); assert.equal(r.renders,0);
   }
   const r=renderer(); r.context.mailWrites=1; await r.context.receiveInbox(snapshot); assert.equal(r.renders,0); assert.equal(r.state.folders[0].unread,1);
@@ -110,11 +110,20 @@ test('first-page merge preserves contiguous older pages, removes obsolete head i
   assert.equal(r.context.mergeInboxPage(old,{items:[{id:'unrelated'}],more:true}).length,1);
   assert.equal(r.context.mergeInboxPage(old,{items:[],more:false}).length,0);
 });
+test('a first-page poll keeps an exhausted list exhausted when its older rows are retained', async () => {
+  const r = renderer();
+  r.state.selected = null;
+  r.state.messages = Array.from({ length: 60 }, (_, index) => ({ id: String(index) }));
+  const page = { items: [{ id: 'new' }, ...r.state.messages.slice(0, 49)], more: true };
+  await r.context.receiveInbox({ ...snapshot, page });
+  assert.equal(r.state.messages.length, 61);
+  assert.equal(r.state.more, false);
+});
 test('message list becomes readable before a slow folder tree finishes loading',async()=>{
   const source=fs.readFileSync(require.resolve('../src/app.js'),'utf8');
   let finish, rendered=false;
   const folders=new Promise(resolve=>{finish=resolve;});
-  const context=vm.createContext({ closeMailAttachmentPreview() {}, window: { asterLoading: require('../src/loading-ui.js') }, tr: value => value,state:{generation:0,view:'mail',folder:'inbox',filter:'all',query:'',account:{},messages:[]},$:()=>({}),ready:()=>true,renderSidebar(){},clearError(){},icon:()=>'',time:()=>'',api:async operation=>operation==='messages'?{items:[],more:false}:folders,renderMail(){rendered=true;},refreshMailFolders:()=>folders,showError(){}});
+  const context=vm.createContext({ closeMailAttachmentPreview() {}, watchPageEnds() {}, window: { asterLoading: require('../src/loading-ui.js') }, tr: value => value,state:{generation:0,view:'mail',folder:'inbox',filter:'all',query:'',account:{},messages:[]},$:()=>({}),ready:()=>true,renderSidebar(){},clearError(){},icon:()=>'',time:()=>'',api:async operation=>operation==='messages'?{items:[],more:false}:folders,renderMail(){rendered=true;},refreshMailFolders:()=>folders,showError(){}});
   vm.runInContext(source.slice(source.indexOf('async function loadView('),source.indexOf('function filteredMessages(')),context);
   const loading=context.loadView(); await new Promise(resolve=>setImmediate(resolve));
   try {assert.equal(rendered,true);} finally {finish([]); await loading;}

@@ -324,6 +324,7 @@ function receiveConnection(snapshot) {
 }
 function modal(title, description, body) {
   if (modalBusy) return;
+  watchPageEnds($('#modal'));
   composeData?.editor?.dispose();
   if (typeof unmountModuleViews === 'function') unmountModuleViews();
   if (typeof closeAttachmentPreview === 'function') closeAttachmentPreview();
@@ -381,21 +382,75 @@ function renderSidebar() {
 function welcome() {
   $('#workspace').innerHTML = `<div class="welcome"><div class="hero-symbol">✳</div><div class="eyebrow">${tr("Пространство для важного")}</div><h1>${tr("Меньше шума.")}<br>${tr("Больше ясности.")}</h1><p>${tr("Почта, встречи и люди — в одном спокойном рабочем пространстве. Подключите корпоративный Exchange и начните свой день с Aster.")}</p><div class="welcome-actions"><button class="primary" data-action="connect">${icon('plus')}${tr("Подключить OWA")}</button><button class="secondary" data-action="demo">${tr("Посмотреть демо")} ${icon('chevron')}</button></div><div class="welcome-foot">${icon('shield')}${tr("Прямое подключение к вашему серверу · Без облака Aster")}</div></div>`;
 }
-async function loadView(append = false, { preserveMailPosition = false } = {}) {
-  if (!append) state.dayOverviewOpen = false;
-  if (!append) closeMailAttachmentPreview();
+const pageObservers = new WeakMap();
+function pageEnd(kind) {
+  return `<div class="page-end" data-page-end="${kind}" aria-hidden="true"></div>`;
+}
+function watchPageEnds(scope, root, load) {
+  pageObservers.get(scope)?.disconnect();
+  pageObservers.delete(scope);
+  const ends = root?.querySelectorAll('[data-page-end]');
+  if (!ends?.length) return;
+  const observer = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (isIntersecting && root.clientHeight && target.isConnected && pageObservers.get(scope) === observer) load(target.dataset.pageEnd);
+    }
+  }, { root, rootMargin: '0px 0px 600px' });
+  pageObservers.set(scope, observer);
+  ends.forEach(end => observer.observe(end));
+}
+
+async function appendViewPage() {
+  const { generation, view, offset, query, filter, folder, account } = state;
+  const mail = view === 'mail', list = $(mail ? '#messages' : '.contacts-view');
+  if (!list || !state.more || state.demo || !account || state.pageLoading === generation || mail && (state.mailLoading || mailboxWriting())) return;
+  state.pageLoading = generation;
+  const key = mail ? 'messages' : 'contacts', existing = state[key], epoch = mailWriteEpoch;
+  const criteria = state.mailSearch?.query === query ? state.mailSearch.criteria : null;
+  const current = () => generation === state.generation && account === state.account && list.isConnected && offset === state.offset && existing === state[key] && (!mail || epoch === mailWriteEpoch && !mailboxWriting());
+  try {
+    const page = mail
+      ? await (query ? searchMailbox(query, filter, offset, criteria) : api('messages', { folder, filter, offset }))
+      : await api('contacts', { query, offset });
+    if (!current()) return;
+    const nextOffset = page.nextOffset ?? offset + page.items.length;
+    state.offset = nextOffset;
+    state.more = page.more && nextOffset > offset;
+    const seen = new Set(existing.map(item => item.id));
+    const added = page.items.filter(item => {
+      if (seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    });
+    state[key] = [...existing, ...added];
+    if (mail) {
+      const restorePosition = preserveMailListPosition(list);
+      renderMessages();
+      restorePosition();
+    } else {
+      list.querySelector('.contacts-grid').insertAdjacentHTML('beforeend', contactCards(added, existing.length));
+      mountContactsPaging(list);
+    }
+  } catch (error) { if (current()) showError(error); }
+  finally { if (state.pageLoading === generation) state.pageLoading = null; }
+}
+
+async function loadView({ preserveMailPosition = false } = {}) {
+  watchPageEnds($('#workspace'));
+  state.dayOverviewOpen = false;
+  closeMailAttachmentPreview();
   renderSidebar(); clearError();
   const generation = ++state.generation;
   if (!ready()) return welcome();
   state.mailLoading = state.view === 'mail' ? generation : 0;
   const keepMail = state.view === 'mail' && state.mailViewKey === JSON.stringify([state.folder, state.query, state.filter, state.mailSearch?.criteria.folder]) && Boolean($('#messages'));
-  if (!append && !keepMail) $('#workspace').innerHTML = window.asterLoading.markup(state.view, { mail: tr('Загружаем почту…'), calendar: tr('Загружаем календарь…'), contacts: tr('Загружаем контакты…') }[state.view], state.view === 'calendar' ? calendarMode() : undefined);
+  if (!keepMail) $('#workspace').innerHTML = window.asterLoading.markup(state.view, { mail: tr('Загружаем почту…'), calendar: tr('Загружаем календарь…'), contacts: tr('Загружаем контакты…') }[state.view], state.view === 'calendar' ? calendarMode() : undefined);
   $('#status').textContent = tr('Обновление…');
   try {
     if (state.view === 'mail') {
-      const offset = append ? state.offset : 0;
+      const offset = 0;
       const criteria = state.mailSearch?.query === state.query ? state.mailSearch.criteria : null;
-      const keepPosition = keepMail && preserveMailPosition && !append;
+      const keepPosition = keepMail && preserveMailPosition;
       let result;
       if (state.demo) {
         if (criteria && state.query) {
@@ -420,12 +475,12 @@ async function loadView(append = false, { preserveMailPosition = false } = {}) {
       if (keepPosition) document.body.classList.remove('reader-open');
       const restorePosition = keepPosition ? preserveMailListPosition($('#messages')) : null;
       if (state.filter !== 'all' && result.related) result.related = result.related.mail?.error ? { mail: result.related.mail } : null;
-      state.messages = append ? [...state.messages, ...result.items] : result.items; state.more = result.more; state.offset = Number.isSafeInteger(result.nextOffset) ? result.nextOffset : (append ? state.offset : 0) + result.items.length;
-      if (!append) { state.selected = null; state.searchObjects = state.query ? result.related || null : null; }
+      state.messages = result.items; state.more = result.more; state.offset = Number.isSafeInteger(result.nextOffset) ? result.nextOffset : result.items.length;
+      state.selected = null; state.searchObjects = state.query ? result.related || null : null;
       state.mailViewKey = JSON.stringify([state.folder, state.query, state.filter, state.mailSearch?.criteria.folder]);
       renderMail();
       restorePosition?.();
-      if (!state.demo && !state.query && !append) void refreshMailFolders(generation);
+      if (!state.demo && !state.query) void refreshMailFolders(generation);
     } else if (state.view === 'calendar') {
       const requestedMode = calendarMode();
       const { start, end } = window.asterCalendar.range(state.week, requestedMode, timeZone);
@@ -434,20 +489,22 @@ async function loadView(append = false, { preserveMailPosition = false } = {}) {
       if (requestedMode !== calendarMode()) return loadView();
       state.events = events; renderCalendar();
     } else {
-      const result = state.demo ? { items: structuredClone(state.query ? window.asterDemo.directory : window.asterDemo.contacts).filter(c => `${c.name} ${c.email} ${c.company}`.toLowerCase().includes(state.query.toLowerCase())), more: false } : await api('contacts', { query: state.query, offset: append ? state.contacts.length : 0 });
+      const result = state.demo ? { items: structuredClone(state.query ? window.asterDemo.directory : window.asterDemo.contacts).filter(c => `${c.name} ${c.email} ${c.company}`.toLowerCase().includes(state.query.toLowerCase())), more: false } : await api('contacts', { query: state.query, offset: 0 });
       if (generation !== state.generation) return;
-      state.contacts = append ? [...state.contacts, ...result.items] : result.items; state.more = result.more; renderContacts(); void refreshColleagues();
+      state.contacts = result.items; state.more = result.more; state.offset = result.nextOffset ?? result.items.length;
+      renderContacts(); void refreshColleagues();
     }
     if (generation === state.generation) $('#status').textContent = state.demo ? tr('Демо · изменения сохраняются только до перезапуска') : `${tr("Обновлено")} ${time(new Date())} ${tr("· Прямое подключение к Exchange")}`;
   } catch (error) {
     if (generation !== state.generation) return;
     showError(error);
+    if (keepMail) mountMailPaging($('#messages'));
     if (error.connectionError) {
       state.recoverView = generation;
-      if (!append && !keepMail) $('#workspace').innerHTML = tr('<div class="loading">Ожидаем соединения с OWA…</div>');
+      if (!keepMail) $('#workspace').innerHTML = tr('<div class="loading">Ожидаем соединения с OWA…</div>');
       return;
     }
-    if (!append && !keepMail) $('#workspace').innerHTML = `<div class="empty">${icon('globe')}<h2>${tr("Не удалось загрузить данные")}</h2><p>${tr("Проверьте подключение и повторите запрос. Письма на сервере не затронуты.")}</p><button class="secondary" data-action="refresh">${icon('refresh')}${tr("Повторить")}</button></div>`;
+    if (!keepMail) $('#workspace').innerHTML = `<div class="empty">${icon('globe')}<h2>${tr("Не удалось загрузить данные")}</h2><p>${tr("Проверьте подключение и повторите запрос. Письма на сервере не затронуты.")}</p><button class="secondary" data-action="refresh">${icon('refresh')}${tr("Повторить")}</button></div>`;
   } finally { if (state.mailLoading === generation) state.mailLoading = 0; }
 }
 function filteredMessages() { return state.messages.filter(m => state.filter === 'all' || (state.filter === 'unread' ? !m.read : m.flagged)); }
@@ -455,7 +512,7 @@ function renderMail() {
   if (state.view !== 'mail') return;
   document.body.classList.toggle('reader-open', Boolean(state.selected || state.dayOverviewOpen));
   const title = state.query ? `${tr("Результаты поиска")}` : systemFolders.find(f => f[0] === state.folder)?.[1] || (state.demo ? window.asterDemo.folders : state.folders).find(f => f.id === state.folder)?.name || tr('Письма');
-  $('#workspace').innerHTML = `<div class="mail-list ${state.query ? 'search-results-list' : ''}"><div class="list-heading"><div><h1 title="${esc(title)}">${esc(title)}</h1>${state.query ? `<small>${esc(`«${$('#search').value || activeMailSearch().from || activeMailSearch().to || tr('Фильтры поиска писем')}» · ${mailSearchScope()}`)}</small>` : ''}</div><div class="day-list-actions">${!state.query && state.folder === 'deleteditems' ? `<button type="button" class="icon-button" data-action="empty-trash" title="${tr('Очистить корзину')}" aria-label="${tr('Очистить корзину')}">${icon('trash')}</button>` : ''}${state.query ? `<button type="button" class="icon-button" data-action="clear-search-filters" title="${tr('Сбросить поиск')}" aria-label="${tr('Сбросить поиск')}">${icon('close')}</button>` : `<button type="button" class="icon-button" data-action="day-overview" title="${tr('Ваш день')}" aria-label="${tr('Ваш день')}">${icon('calendar')}</button>`}<span class="muted" id="mail-count">${filteredMessages().length}${state.more ? '+' : ''}</span></div></div><div class="list-filters">${[['all', state.query ? tr('Все объекты') : tr('Все')], ['unread', tr('Непрочитанные')], ['flagged', tr('Избранное')]].map(([id, text]) => `<button class="${state.filter === id ? 'active' : ''}" data-action="filter" data-filter="${id}" aria-pressed="${state.filter === id}" title="${text}">${text}</button>`).join('')}</div><div id="mail-batch-toolbar"></div><div class="messages" id="messages"></div>${state.more ? tr('<button class="secondary load-more" data-action="more">Загрузить ещё</button>') : ''}</div><div class="mail-list-resize" role="separator" tabindex="0" aria-orientation="vertical" aria-label="${tr('Ширина списка писем')}" aria-valuemin="260" aria-valuemax="720" aria-valuenow="340"></div><article class="reader" id="reader"></article>`;
+  $('#workspace').innerHTML = `<div class="mail-list ${state.query ? 'search-results-list' : ''}"><div class="list-heading"><div><h1 title="${esc(title)}">${esc(title)}</h1>${state.query ? `<small>${esc(`«${$('#search').value || activeMailSearch().from || activeMailSearch().to || tr('Фильтры поиска писем')}» · ${mailSearchScope()}`)}</small>` : ''}</div><div class="day-list-actions">${!state.query && state.folder === 'deleteditems' ? `<button type="button" class="icon-button" data-action="empty-trash" title="${tr('Очистить корзину')}" aria-label="${tr('Очистить корзину')}">${icon('trash')}</button>` : ''}${state.query ? `<button type="button" class="icon-button" data-action="clear-search-filters" title="${tr('Сбросить поиск')}" aria-label="${tr('Сбросить поиск')}">${icon('close')}</button>` : `<button type="button" class="icon-button" data-action="day-overview" title="${tr('Ваш день')}" aria-label="${tr('Ваш день')}">${icon('calendar')}</button>`}<span class="muted" id="mail-count">${filteredMessages().length}${state.more ? '+' : ''}</span></div></div><div class="list-filters">${[['all', state.query ? tr('Все объекты') : tr('Все')], ['unread', tr('Непрочитанные')], ['flagged', tr('Избранное')]].map(([id, text]) => `<button class="${state.filter === id ? 'active' : ''}" data-action="filter" data-filter="${id}" aria-pressed="${state.filter === id}" title="${text}">${text}</button>`).join('')}</div><div id="mail-batch-toolbar"></div><div class="messages" id="messages"></div></div><div class="mail-list-resize" role="separator" tabindex="0" aria-orientation="vertical" aria-label="${tr('Ширина списка писем')}" aria-valuemin="260" aria-valuemax="720" aria-valuenow="340"></div><article class="reader" id="reader"></article>`;
   applyMailListWidth();
   renderMessages();
   if (state.selected) renderReader();
@@ -483,6 +540,16 @@ function renderMessages() {
   }).join('') || `<div class="empty"><p>${state.filter === 'unread' ? tr('Непрочитанных писем нет') : state.filter === 'flagged' ? tr('Избранных писем нет') : state.query ? tr('Совпадений нет') : tr('Здесь пока нет писем')}</p></div>`);
   restoreFocus();
   renderMailBatchToolbar();
+  const list = $('#messages');
+  if (state.more) list.insertAdjacentHTML('beforeend', pageEnd('mail'));
+  mountMailPaging(list);
+}
+function mountMailPaging(list) {
+  const generation = state.generation;
+  watchPageEnds($('#workspace'), list, kind => {
+    if (generation !== state.generation || state.mailLoading || connectionState.status === 'auth-required') return;
+    void (kind === 'mail' ? appendViewPage() : moreSearchObjects(kind));
+  });
 }
 function applyMessageRead(message, read, folderKey) {
   if (typeof invalidateDaySummary === 'function') invalidateDaySummary();
@@ -778,10 +845,22 @@ async function runPlanner(button) {
   finally { button.disabled = false; }
 }
 
+function contactCards(contacts, offset = 0) {
+  return contacts.map((c, i) => `<button class="contact-card" data-action="contact" data-id="${esc(c.id)}">${avatar(c.name, offset + i, c.email)}<strong>${esc(c.name)}</strong><p>${esc(c.company || tr('Контакт Exchange'))}</p><small>${esc(c.email || tr('Email не указан'))}</small></button>`).join('');
+}
+function mountContactsPaging(list) {
+  list.querySelector('[data-page-end]')?.remove();
+  if (state.more) list.insertAdjacentHTML('beforeend', pageEnd('contacts-view'));
+  const generation = state.generation;
+  watchPageEnds($('#workspace'), list, () => {
+    if (generation === state.generation) void appendViewPage();
+  });
+}
 function renderContacts() {
   if (state.view !== 'contacts') return;
-  $('#workspace').innerHTML = `<div class="contacts-view"><div class="page-header"><div><h1>${state.query ? tr('Люди в Exchange') : tr('Ваши контакты')}</h1><p>${state.query ? `${tr("Результаты для «")}${esc(state.query)}»` : tr('Люди, с которыми вы создаёте важное.')}</p></div><div class="contact-actions"><button class="secondary" data-action="directory">${icon('people')}${tr("Общий каталог")}</button><button class="primary" data-action="new-contact">${icon('plus')}${tr("Новый контакт")}</button></div></div><section class="colleagues-panel"><header><h2>${icon('people')}${tr("Коллеги")}</h2><span id="colleagues-count"></span><button class="secondary" type="button" data-action="new-colleague-team">${icon('plus')}${tr('Новая команда')}</button><button class="icon-button" data-action="refresh-colleagues" aria-label="${tr("Обновить занятость")}" title="${tr("Обновить занятость")}">${icon('refresh')}</button><button class="icon-button" data-action="directory" aria-label="${tr("Добавить коллег")}" title="${tr("Добавить коллег")}">${icon('plus')}</button><button class="icon-button" data-action="toggle-colleagues" aria-label="${tr("Свернуть список коллег")}" aria-expanded="true">${icon('chevron')}</button></header><div id="colleagues-list"></div><p id="colleagues-updated" class="form-note"></p></section><div class="contacts-grid">${state.contacts.map((c, i) => `<button class="contact-card" data-action="contact" data-id="${esc(c.id)}">${avatar(c.name, i, c.email)}<strong>${esc(c.name)}</strong><p>${esc(c.company || tr('Контакт Exchange'))}</p><small>${esc(c.email || tr('Email не указан'))}</small></button>`).join('')}</div>${!state.contacts.length ? tr('<p class="form-note">Добавьте личный контакт или найдите коллегу в общем каталоге Exchange.</p>') : ''}${state.more ? tr('<button class="secondary load-more" data-action="more">Загрузить ещё</button>') : ''}</div>`;
+  $('#workspace').innerHTML = `<div class="contacts-view"><div class="page-header"><div><h1>${state.query ? tr('Люди в Exchange') : tr('Ваши контакты')}</h1><p>${state.query ? `${tr("Результаты для «")}${esc(state.query)}»` : tr('Люди, с которыми вы создаёте важное.')}</p></div><div class="contact-actions"><button class="secondary" data-action="directory">${icon('people')}${tr("Общий каталог")}</button><button class="primary" data-action="new-contact">${icon('plus')}${tr("Новый контакт")}</button></div></div><section class="colleagues-panel"><header><h2>${icon('people')}${tr("Коллеги")}</h2><span id="colleagues-count"></span><button class="secondary" type="button" data-action="new-colleague-team">${icon('plus')}${tr('Новая команда')}</button><button class="icon-button" data-action="refresh-colleagues" aria-label="${tr("Обновить занятость")}" title="${tr("Обновить занятость")}">${icon('refresh')}</button><button class="icon-button" data-action="directory" aria-label="${tr("Добавить коллег")}" title="${tr("Добавить коллег")}">${icon('plus')}</button><button class="icon-button" data-action="toggle-colleagues" aria-label="${tr("Свернуть список коллег")}" aria-expanded="true">${icon('chevron')}</button></header><div id="colleagues-list"></div><p id="colleagues-updated" class="form-note"></p></section><div class="contacts-grid">${contactCards(state.contacts)}</div>${!state.contacts.length ? tr('<p class="form-note">Добавьте личный контакт или найдите коллегу в общем каталоге Exchange.</p>') : ''}</div>`;
   renderColleagues();
+  mountContactsPaging($('.contacts-view'));
 }
 function connectModal() {
   const server = state.account?.server || loginHint?.server || '', protocol = 'https';
@@ -1300,7 +1379,6 @@ async function handleAction(button) {
   }
   if (action === 'folder') { state.mailSearch = null; state.view = 'mail'; state.folder = button.dataset.folder; state.query = ''; state.filter = 'all'; $('#search').value = ''; return loadView(); }
   if (action === 'refresh') { if (window.aster && !state.demo) await api('clearMailCache'); return loadView(); }
-  if (action === 'more') return loadView(true);
   if (action === 'filter') {
     const focused = document.activeElement === button;
     state.filter = button.dataset.filter;
@@ -1373,7 +1451,7 @@ async function handleAction(button) {
     const c = state.contacts.find(c => c.id === button.dataset.id); if (!c) return;
     return openContactCard(c);
   }
-  if (action === 'search-more-objects') return moreSearchObjects(button);
+  if (action === 'search-more-objects') return moreSearchObjects(button.dataset.kind);
   if (action === 'search-object') {
     const kind = button.dataset.kind, item = state.searchObjects?.[kind]?.items?.[Number(button.dataset.index)];
     if (!item) return;
@@ -1459,7 +1537,7 @@ async function handleAction(button) {
         const folder = action === 'archive' ? 'archive' : 'deleteditems';
         if (!state.demo) await api('move', { ref: ref(m), folder }); else window.asterDemo.messages.find(x => x.id === m.id).folder = folder;
         toast(action === 'archive' ? tr('Письмо перемещено в архив') : tr('Письмо перемещено в корзину'));
-        await loadView(false, { preserveMailPosition: true });
+        await loadView({ preserveMailPosition: true });
       }
     } finally { button.disabled = false; }
   }
@@ -1760,9 +1838,10 @@ function preserveListFocus(container) {
   const active = document.activeElement;
   if (!container?.contains(active)) return () => {};
   const identity = { ...active.dataset };
-  const buttons = [...container.querySelectorAll('button,input[type="checkbox"]')], index = buttons.indexOf(active);
+  const selector = 'button,input[type="checkbox"],summary[data-search-summary]';
+  const buttons = [...container.querySelectorAll(selector)], index = buttons.indexOf(active);
   return () => {
-    const replacements = [...container.querySelectorAll('button,input[type="checkbox"]')];
+    const replacements = [...container.querySelectorAll(selector)];
     const replacement = active.isConnected ? active : replacements.find(button => Object.entries(identity).every(([key, value]) => button.dataset[key] === value)) || (container.id === 'messages' && identity.action === 'message' ? $('#reader') : replacements[Math.min(index, replacements.length - 1)]);
     if (replacement?.id === 'reader') replacement.tabIndex = -1;
     replacement?.focus({ preventScroll: true });
@@ -1782,6 +1861,7 @@ for (const name of ['input', 'change']) document.addEventListener(name, event =>
 });
 $('#modal').addEventListener('close', () => {
   if ($('#modal').open) return;
+  watchPageEnds($('#modal'));
   composeData?.editor?.dispose();
   if (typeof unmountModuleViews === 'function') unmountModuleViews(); closeAttachmentPreview(); setModalDirty(false); resumeConnectionReads();
   if (pendingMcpPreferences) {
