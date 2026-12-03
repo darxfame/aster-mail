@@ -83,10 +83,16 @@ function contact(o) {
     email: o.EmailAddresses?.[0]?.Value || o.EmailAddresses?.[0]?.EmailAddress || '',
     company: o.CompanyName || '', phone: o.PhoneNumbers?.[0]?.Value || '' };
 }
+function meetingTimeProposal(o) {
+  const start = T.exchange(o.ProposedStart), end = T.exchange(o.ProposedEnd);
+  if (!start || !end || end <= start) return null;
+  const calendar = o.AssociatedCalendarItemId;
+  return { start, end, calendarId: calendar?.Id || calendar?.['@_Id'] || '', outOfDate: o.IsOutOfDate === true || o.IsOutOfDate === 'true' };
+}
 function message(o) {
   const body = o.NormalizedBody || o.Body || o.UniqueBody || {};
-  // Responses and forward notices are informational mail, even when linked to a calendar item.
-  const meetingNotice = o.ItemClass === 'IPM.Schedule.Meeting.Notification.Forward' || /^IPM\.Schedule\.Meeting\.Resp(?:\.|$)/.test(o.ItemClass || '');
+  const meetingResponse = /^IPM\.Schedule\.Meeting\.Resp(?:\.|$)/.test(o.ItemClass || '');
+  const meetingNotice = o.ItemClass === 'IPM.Schedule.Meeting.Notification.Forward' || meetingResponse;
   return {
     id: o.ItemId.Id, ...(typeof o.ConversationId?.Id === 'string' && o.ConversationId.Id ? { conversationId: o.ConversationId.Id } : {}), parentId: o.ParentFolderId?.Id || '', changeKey: o.ItemId.ChangeKey, subject: o.Subject || tr('(Без темы)'),
     from: address(o.From || o.Sender), to: (o.ToRecipients || []).map(address), cc: (o.CcRecipients || []).map(address), bcc: (o.BccRecipients || []).map(address), isDraft: o.IsDraft === true,
@@ -94,6 +100,7 @@ function message(o) {
     importance: o.Importance || 'Normal', flagged: o.Flag?.FlagStatus === 'Flagged', hasAttachments: Boolean(o.HasAttachments),
     html: body.BodyType === 'Text' ? null : body.Value || '', text: body.BodyType === 'Text' ? body.Value : '',
     attachments: (o.Attachments || []).filter(a => a.AttachmentId).map(a => ({ id: a.AttachmentId.Id, name: a.Name, size: a.Size, type: a.ContentType || '', contentId: a.ContentId || '', inline: Boolean(a.IsInline) })),
+    ...(meetingResponse ? { meetingResponse, meetingProposal: meetingTimeProposal(o) } : {}),
     meeting: !meetingNotice && (o.AssociatedCalendarItemId?.Id || /^IPM\.Schedule\.Meeting\./.test(o.ItemClass || '')) ? { id: o.AssociatedCalendarItemId?.Id || '', changeKey: o.AssociatedCalendarItemId?.ChangeKey || '', start: T.exchange(o.Start), end: T.exchange(o.End), location: typeof o.Location === 'string' ? o.Location : o.Location?.DisplayName, cancelled: o.IsCancelled === true || o.ItemClass === 'IPM.Schedule.Meeting.Canceled' } : null,
   };
 }
@@ -155,4 +162,4 @@ function eventSOAP(data) {
 }
 const normalizeServer = require('../src/server.js').normalize;
 
-module.exports = { contact, typed, folder, synchronizationFolders, item, target, property, request, paging, findItems, getItems, update, importanceSOAP, walk, checkJSON, address, message, decodeHTMLAttribute, escapeXML, soap, parseSOAP, signatureFromConfiguration, emails, sendSOAP, eventSOAP, normalizeServer, mailPreview };
+module.exports = { contact, typed, folder, synchronizationFolders, item, target, property, request, paging, findItems, getItems, update, importanceSOAP, walk, checkJSON, address, message, meetingTimeProposal, decodeHTMLAttribute, escapeXML, soap, parseSOAP, signatureFromConfiguration, emails, sendSOAP, eventSOAP, normalizeServer, mailPreview };

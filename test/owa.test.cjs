@@ -174,6 +174,21 @@ test('meeting requests expose their calendar reference for RSVP', () => {
   const m = P.message({ ItemId: { Id: 'mail' }, AssociatedCalendarItemId: { Id: 'meeting', ChangeKey: 'key' }, Start: '2026-10-29T10:00:00Z' });
   assert.equal(m.meeting.id, 'meeting'); assert.equal(m.meeting.changeKey, 'key');
 });
+test('meeting time proposals use structured response fields in OWA and EWS', async () => {
+  const proposal = { start: '2026-10-29T14:00:00.000Z', end: '2026-10-29T15:00:00.000Z', calendarId: 'occurrence', outOfDate: false };
+  const mail = { ItemId: { Id: 'mail' }, ItemClass: 'IPM.Schedule.Meeting.Resp.Tent', AssociatedCalendarItemId: { Id: 'occurrence' } };
+  assert.equal(P.message(mail).meetingProposal, null);
+  assert.equal(P.message({ ...mail, ProposedStart: proposal.start, ProposedEnd: proposal.start }).meetingProposal, null);
+  assert.deepEqual(P.message({ ...mail, ProposedStart: proposal.start, ProposedEnd: proposal.end }).meetingProposal, proposal);
+  assert.equal(P.message({ ...mail, ItemClass: 'IPM.Note', ProposedStart: proposal.start, ProposedEnd: proposal.end }).meetingProposal, undefined);
+  for (const includeProposal of [false, true]) {
+    const { client, calls } = mock(() => ({ status: 200, text: soapOK(`<Items><MeetingResponse><ItemId Id="mail"/><AssociatedCalendarItemId Id="occurrence"/>${includeProposal ?
+      `<ProposedStart>${proposal.start}</ProposedStart><ProposedEnd>${proposal.end}</ProposedEnd><IsOutOfDate>true</IsOutOfDate>` : ''}</MeetingResponse></Items>`) }));
+    assert.deepEqual(await client.meetingProposal({ id: 'mail' }), includeProposal ? { ...proposal, outOfDate: true } : null);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].options.body, /meeting:AssociatedCalendarItemId.*meeting:ProposedStart.*meeting:ProposedEnd.*meeting:IsOutOfDate/);
+  }
+});
 test('cancelled meeting is not sent an RSVP', async () => {
   const { client, calls } = mock(() => ok({ Items: [{ ItemId: { Id: 'event', ChangeKey: 'fresh' }, Subject: 'Cancelled', IsCancelled: true }] }));
   assert.deepEqual(await client.respond({ ref: { id: 'event' }, response: 'DeclineItem' }), { status: 'cancelled' });

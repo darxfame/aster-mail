@@ -209,6 +209,13 @@ class OWAClient {
     if (!o) throw new Error(tr('Письмо не найдено'));
     return P.message(o);
   }
+  async meetingProposal({ id }) {
+    const fields = ['AssociatedCalendarItemId', 'ProposedStart', 'ProposedEnd', 'IsOutOfDate'];
+    const properties = fields.map(field => `<t:FieldURI FieldURI="meeting:${field}"/>`).join('');
+    const response = await this.ews('GetItem', P.soap(`<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:AdditionalProperties>${properties}</t:AdditionalProperties></m:ItemShape><m:ItemIds><t:ItemId Id="${P.escapeXML(id)}"/></m:ItemIds></m:GetItem>`));
+    const reply = P.walk(response, item => item.MeetingResponse?.ItemId?.['@_Id'] === id)[0]?.MeetingResponse;
+    return reply ? P.meetingTimeProposal(reply) : null;
+  }
   async change(data) {
     if (data.field === 'Importance') {
       if (!['High', 'Normal'].includes(data.value)) throw new Error('Invalid message value');

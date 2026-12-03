@@ -14,6 +14,83 @@ function meetingConflictMarkup(result) {
 }
 /* Meeting views share the existing dialog, forms, planner and isolated content policy. */
 let activeMeeting = null, meetingEdit = null, meetingRequest = 0;
+async function loadMeetingProposal(message, current, paint) {
+  try {
+    if (!message.meetingProposal && !state.demo) message.meetingProposal = await api('meetingProposal', { id: message.id });
+    const proposal = message.meetingProposal;
+    if (!current() || !proposal) return;
+    if (proposal.calendarId && !proposal.outOfDate) {
+      proposal.event = state.demo ? window.asterDemo.events.find(event => event.id === proposal.calendarId)
+        : await api('eventDetails', { id: proposal.calendarId, scope: 'single' });
+    }
+  } catch {
+    // A proposal lookup must leave the message body readable.
+  }
+  if (current() && message.meetingProposal) { message.proposalLoaded = true; paint(); }
+}
+function proposalArchived(message) {
+  return message.folder === 'archive' || !state.query && state.folder === 'archive' ||
+    state.folders.some(folder => folder.wellKnown === 'archive' && folder.id === message.parentId);
+}
+function canDecideMeetingProposal(message) {
+  const proposal = message?.meetingProposal, event = proposal?.event;
+  return message?.proposalLoaded && !message.proposalDecision && !proposalArchived(message) && !proposal.outOfDate &&
+    event?.isOrganizer === true && event.canModify !== false && !event.cancelled && event.calendarType !== 'RecurringMaster' &&
+    event.start && event.end && (event.start !== proposal.start || event.end !== proposal.end);
+}
+function meetingProposalMarkup(message) {
+  const proposal = message.meetingProposal;
+  if (!proposal) return '';
+  const event = proposal.event;
+  const range = ({ start, end }) => {
+    const dateTime = value => dateFormat(value, { dateStyle: 'medium', timeStyle: 'short' });
+    return dayKey(start) === dayKey(end) ? `${dateTime(start)}–${time(end)}` : `${dateTime(start)} – ${dateTime(end)}`;
+  };
+  const canDecide = canDecideMeetingProposal(message);
+  const status = message.proposalDecision === 'pending' ? tr('Обрабатываем предложение…')
+    : message.proposalDecision === 'failed' ? tr('Проверьте встречу в календаре и откройте письмо заново.')
+    : event?.start === proposal.start && event.end === proposal.end ? tr('Встреча уже стоит на это время')
+    : proposalArchived(message) ? tr('Предложение в архиве')
+    : proposal.outOfDate ? tr('Предложение устарело')
+    : message.proposalLoaded && !canDecide ? tr('Изменение времени из этого письма недоступно') : '';
+  return `<section class="meeting-banner"><strong>${tr('Предложено новое время')}</strong>
+    ${event?.start && event.end ? `<p>${tr('В календаре')} · ${esc(range(event))}</p>` : ''}
+    <p>${tr('Предложение')} · ${esc(range(proposal))} · ${esc(T.zone(timeZone))}</p>
+    ${status ? `<p role="status">${status}</p>` : canDecide ? `<div class="rsvp">
+      <button type="button" class="primary" data-action="accept-meeting-time">${tr('Принять новое время')}</button>
+      <button type="button" class="secondary" data-action="decline-meeting-time">${tr('Отклонить предложение')}</button>
+    </div><p class="form-note">${tr('При принятии участники получат обновление. При отклонении письмо уйдёт в архив.')}</p>` : ''}
+  </section>`;
+}
+async function decideMeetingProposal(message, accept) {
+  if (!canDecideMeetingProposal(message)) return;
+  const proposal = message.meetingProposal, event = proposal.event;
+  const account = state.account, generation = state.generation;
+  const current = () => state.selected === message && state.account === account && state.generation === generation;
+  message.proposalDecision = 'pending'; renderReader();
+  try {
+    if (accept) {
+      const { start, end } = proposal;
+      if (state.demo) Object.assign(event, { start, end });
+      else await api('updateEvent', { ref: ref(event), expectedChangeKey: event.changeKey, scope: 'single', changes: { start, end }, sendUpdates: 'all' });
+      proposal.event = { ...event, start, end };
+      if (current()) { delete message.proposalDecision; renderReader(); toast(tr('Встреча перенесена')); }
+    } else {
+      if (readingMessages.has(message.id)) await readingMessages.get(message.id);
+      if (!current()) { delete message.proposalDecision; return; }
+      if (state.demo) window.asterDemo.messages.find(item => item.id === message.id).folder = 'archive';
+      else await api('move', { ref: ref(message), folder: 'archive' });
+      if (current()) {
+        message.folder = 'archive'; delete message.proposalDecision; renderReader();
+        toast(tr('Предложение отклонено и перемещено в архив'));
+        await loadView({ preserveMailPosition: true });
+      }
+    }
+  } catch (error) {
+    message.proposalDecision = 'failed';
+    if (current()) { renderReader(); showError(error); }
+  }
+}
 function meetingTimeOptions(numbers) {
   return numbers.map(number => `<option>${String(number).padStart(2, '0')}</option>`).join('');
 }
@@ -39,6 +116,7 @@ function setMeetingTime(form, name, value) {
   // Keep the exact time of meetings and planner slots already off the five-minute grid.
   if (savedMinute % 5) minutes.splice(Math.ceil(savedMinute / 5), 0, savedMinute);
   field.value = value;
+  if (name === 'start') field.dataset.previousStart = value;
   date.value = value.slice(0, 10);
   hour.value = value.slice(11, 13);
   minute.innerHTML = meetingTimeOptions(minutes);
@@ -47,10 +125,25 @@ function setMeetingTime(form, name, value) {
 function readMeetingTime(event) {
   const field = event.target.closest('[data-meeting-time]');
   if (!field) return;
+  const form = event.currentTarget, name = field.dataset.meetingTime;
   const date = field.querySelector('[type=date]').value;
   const hour = field.querySelector('[data-hour]').value;
   const minute = field.querySelector('[data-minute]').value;
-  event.currentTarget.elements[field.dataset.meetingTime].value = date ? `${date}T${hour}:${minute}` : '';
+  const input = form.elements[name];
+  input.value = date ? `${date}T${hour}:${minute}` : '';
+  if (name !== 'start' || !input.value || input.value === input.dataset.previousStart) return;
+
+  // All-day meetings retain their calendar span across clock changes.
+  const zone = form.elements.allDay?.checked ? 'UTC' : timeZone;
+  try {
+    const start = T.fromWall(input.value, zone);
+    const previousStart = input.dataset.previousStart;
+    input.dataset.previousStart = input.value;
+    const duration = T.fromWall(form.elements.end.value, zone) - T.fromWall(previousStart, zone);
+    if (duration > 0) setMeetingTime(form, 'end', T.wall(new Date(+start + duration), zone).slice(0, 16));
+  } catch {
+    // Keep incomplete or ambiguous input available for correction in the form.
+  }
 }
 const responseName = value => ({ Accept: tr('Принято'), Accepted: tr('Принято'), Tentative: tr('Под вопросом'), TentativelyAccepted: tr('Под вопросом'), Decline: tr('Отклонено'), Declined: tr('Отклонено'), Organizer: tr('Организатор') }[value] || tr('Нет ответа'));
 const meetingScope = () => $('#meeting-scope')?.value || 'single';
