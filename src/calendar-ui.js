@@ -147,7 +147,7 @@ function showCalendarMenu(button, x, y) {
   const account = state.account, demo = state.demo;
   const own = window.asterEvents.organizer(summary, account?.username || '');
   const actions = [['open', tr('Открыть')], ['meeting-edit', own ? tr('Редактировать') : tr('Напоминание')], ['meeting-local-reminders', tr('Напоминания Aster')],
-    ['meeting-reply', tr('Ответить')], [own ? 'meeting-invite' : 'meeting-forward', own ? tr('Добавить участников') : tr('Переслать')],
+    ['meeting-reply', tr('Ответить')], ['meeting-reply-all', tr('Ответить всем')], [own ? 'meeting-invite' : 'meeting-forward', own ? tr('Добавить участников') : tr('Переслать')],
     ['meeting-delete', summary.recurring ? tr('Удалить этот повтор…') : own ? tr('Удалить или отменить встречу…') : tr('Удалить из календаря…')],
     ...(summary.recurring ? [['meeting-delete-series', tr('Удалить весь ряд…')]] : [])];
   const menu = calendarMenu = document.createElement('div');

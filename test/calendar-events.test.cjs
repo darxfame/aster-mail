@@ -85,6 +85,44 @@ test('a series edit resolves the recurring master rather than updating only the 
   assert.match(mock.calls[1].options.body, /RecurringMasterItemId/);
   assert.match(mock.calls[2].options.body, /ItemId Id="master" ChangeKey="master-key"/);
 });
+test('meeting composer sends rich replies with attachments using the selected series and latest draft version', async () => {
+  const mock = client(async (_options, calls) => ({ status: 200, text: [
+    xmlItem(), xmlItem({ key: 'master-key', type: 'RecurringMaster' }).replace('Id="event-1"', 'Id="master"'),
+    success.replace('</Response>', '<ItemId Id="draft" ChangeKey="draft-key"/></Response>'),
+    success.replace('</Response>', '<AttachmentId RootItemId="draft" RootItemChangeKey="attached-key"/></Response>'), success,
+  ][calls.length - 1] }));
+  await mock.value.send({
+    kind: 'reply-all', subject: 'Re: Project', to: 'organizer@example.test', cc: 'optional@example.test', bcc: 'private@example.test',
+    body: 'Hello', bodyHtml: '<strong>Hello</strong>', attachments: [{ name: 'agenda.txt', content: 'SGVsbG8=' }],
+    meeting: { reference: source, scope: 'series', expectedChangeKey: 'master-key' },
+  });
+  assert.equal(mock.calls.length, 5);
+  const xml = mock.calls.map(call => call.options.body);
+  assert.match(xml[1], /RecurringMasterItemId OccurrenceId="event-1"/);
+  assert.match(xml[2], /MessageDisposition="SaveOnly"[\s\S]*<t:ReplyAllToItem>/);
+  for (const value of ['optional@example.test', 'private@example.test', 'Id="master" ChangeKey="master-key"', '<t:NewBodyContent BodyType="HTML">&lt;strong&gt;Hello&lt;/strong&gt;']) assert.ok(xml[2].includes(value));
+  assert.match(xml[3], /ParentItemId Id="draft" ChangeKey="draft-key"/);
+  assert.match(xml[4], /ItemId Id="draft" ChangeKey="attached-key"/);
+});
+test('meeting composer supports Exchange default recipients, blocks changed or restricted events, and never retries a write', async () => {
+  const data = { kind: 'reply-all', subject: 'Re: Project', to: '', body: 'Hello', meeting: { reference: source, scope: 'single', expectedChangeKey: 'key-1', automaticRecipients: true } };
+  const mock = client(async (_options, calls) => {
+    if (calls.length === 1) return { status: 200, text: xmlItem() };
+    throw new Error('Lost response');
+  });
+  await assert.rejects(mock.value.send(data), /Lost response/);
+  assert.equal(mock.calls.length, 2);
+  assert.doesNotMatch(mock.calls[1].options.body, /(To|Cc|Bcc)Recipients/);
+  for (const [item, error] of [
+    [xmlItem({ key: 'changed' }), /изменилась/],
+    [xmlItem().replace('</CalendarItem>', '<ResponseObjects><ReplyToItem/></ResponseObjects></CalendarItem>'), /недоступен/],
+    [xmlItem().replace('</CalendarItem>', '<IsCancelled>true</IsCancelled></CalendarItem>'), /отменена/],
+  ]) {
+    const rejected = client(async () => ({ status: 200, text: item }));
+    await assert.rejects(rejected.value.send(data), error);
+    assert.equal(rejected.calls.length, 1);
+  }
+});
 test('changed-attendee delivery reaches EWS using the fresh item and is never retried after a lost response', async () => {
   for (const lost of [false, true]) {
     const mock = client(async (_options, calls) => {

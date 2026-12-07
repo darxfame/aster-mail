@@ -329,15 +329,32 @@ async function saveMeetingChanges(edit, changes, sendUpdates = 'all') {
   $('#modal').close(); toast(state.demo ? tr('Демо: встреча обновлена') : tr('Изменения сохранены в Exchange')); await loadView();
 }
 
-function meetingMessage(kind) {
-  const e = activeMeeting, scope = meetingScope();
-  modal(kind === 'forward' ? tr('Переслать встречу') : kind === 'reply-all' ? tr('Ответить всем участникам') : tr('Ответить организатору'), `${e.title} · ${scope === 'series' ? tr('весь ряд') : tr('выбранная встреча')}`, `<form id="meeting-message-form" data-kind="${kind}" data-scope="${scope}">${kind === 'forward' ? field('to', tr('Кому · email через запятую'), '', 'text', true) : `<p class="form-note">${kind === 'reply-all' ? tr('Exchange направит ответ организатору и участникам встречи.') : `${tr("Получатель:")} ${esc(e.organizer.name || e.organizer.email)}`}</p>`}${textField('body', tr('Сообщение'))}<p class="form-note">${kind === 'forward' ? tr('Exchange перешлёт приглашение с исходной встречей и вложениями. Организатор может запретить пересылку.') : tr('Это письмо в обсуждении встречи. Ваш статус участия не изменится.')}</p>${formError()}<div class="modal-footer"><button type="button" class="secondary" data-action="meeting-return">${tr("Назад")}</button><button type="submit" class="primary">${icon('send')}${tr("Отправить")}</button></div></form>`);
-}
-async function submitMeetingMessage(form) {
-  const e = activeMeeting;
-  await submitForm(form, async data => {
-    if (!state.demo) await api('eventMessage', { ref: ref(e.origin), scope: form.dataset.scope, kind: form.dataset.kind, to: data.to || '', body: data.body || '' });
-    $('#modal').close(); toast(state.demo ? tr('Демо: сообщение не отправлялось') : tr('Сообщение отправлено'));
+async function meetingMessage(kind) {
+  const original = activeMeeting, scope = meetingScope(), demo = state.demo, generation = state.generation;
+  const dialog = $('#modal');
+  const current = () => original === activeMeeting && generation === state.generation && demo === state.demo &&
+    dialog.open && dialog.dataset.meetingCard === 'true' && scope === meetingScope();
+  const reference = ref(original.origin);
+  const e = scope === 'single' ? original : demo ? demoMeeting(original.origin, scope) : await api('eventDetails', { ...reference, scope });
+  if (!current()) return;
+  if (e.cancelled) throw new Error(tr('Некорректное действие или встреча отменена'));
+  if (kind === 'forward' && e.forwardingAllowed === false) throw new Error(tr('Пересылка этой встречи запрещена организатором'));
+  if (kind === 'reply' && e.canReply === false || kind === 'reply-all' && e.canReplyAll === false) throw new Error(tr('Ответ на эту встречу недоступен'));
+  const identity = kind === 'reply-all' ? demo ? { emails: ['you@example.com'] } : await api('identity') : null;
+  if (!current()) return;
+  const message = {
+    ...ref(e), subject: e.title, html: e.html, text: e.body, attachments: e.attachments,
+    from: e.organizer, to: e.attendees.filter(person => person.role === 'required'),
+    cc: e.attendees.filter(person => person.role === 'optional'),
+  };
+  const people = kind === 'reply-all' ? [message.from, ...message.to, ...message.cc] : [message.from];
+  const known = people.every(person => /^[^\s<>,;@]+@[^\s<>,;@]+\.[^\s<>,;@]+$/.test(person?.email || ''));
+  const recipients = kind === 'forward' || !known || kind === 'reply-all' && !identity.emails.length
+    ? { to: '', cc: '' }
+    : kind === 'reply' ? { to: message.from.email, cc: '' } : window.asterRecipients.reply(message, identity.emails, true);
+  return compose(kind, null, null, {
+    message, current, recipients,
+    meeting: { reference, scope, expectedChangeKey: e.changeKey, automaticRecipients: kind !== 'forward' && !recipients.to },
   });
 }
 async function handleMeetingAction(button) {

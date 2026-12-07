@@ -122,7 +122,8 @@ async function composeAttachmentPayload(file, source) {
 async function previewComposeAttachment(file, source, opener) {
   closeAttachmentPreview();
   const request = attachmentPreviewRequest, generation = state.generation, compose = composeData, account = state.account;
-  const meeting = source?.kind === 'event' ? activeMeeting : null;
+  const eventSource = source?.kind === 'event';
+  const meeting = eventSource && !$('#compose-form') ? activeMeeting : null;
   const dialog = document.createElement('dialog'); dialog.id = 'attachment-preview'; dialog.className = 'attachment-preview-dialog';
   dialog.setAttribute('aria-label', `${tr('Предпросмотр вложения:')} ${file.name}`);
   const header = document.createElement('header'), title = document.createElement('h2'), close = document.createElement('button'), body = document.createElement('div');
@@ -135,7 +136,7 @@ async function previewComposeAttachment(file, source, opener) {
   const current = () => request === attachmentPreviewRequest && generation === state.generation && state.account === account && dialog.open && (meeting ? activeMeeting === meeting && $('#modal').open && $('#modal').dataset.meetingCard === 'true' : compose === composeData && $('#compose-form'));
   try {
     let result;
-    if (meeting && state.demo) {
+    if (eventSource && state.demo) {
       result = file.type?.startsWith('image/') ? { kind: 'image' }
         : /\.(txt|log|md|csv|json)$/i.test(file.name) ? { kind: 'text', text: file.previewText || tr('Это демонстрационное вложение Aster Mail. Реальные файлы загружаются из Exchange.') } : { kind: 'external' };
     } else if (!window.aster) {
@@ -150,7 +151,7 @@ async function previewComposeAttachment(file, source, opener) {
     body.replaceChildren();
     if (result.kind === 'image') {
       const image = document.createElement('img'); image.alt = file.name;
-      if (meeting && state.demo) image.src = '../assets/icon.png';
+      if (eventSource && state.demo) image.src = '../assets/icon.png';
       else {
         const raster = /^data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(result.dataURL);
         if (!raster) throw new Error(tr('Повреждённый или неподдерживаемый файл изображения'));
@@ -172,7 +173,7 @@ async function previewComposeAttachment(file, source, opener) {
       if (!current()) return;
       open.disabled = true;
       try {
-        if (meeting && state.demo) { toast(tr('Демо: открытие вымышленных вложений недоступно')); return; }
+        if (eventSource && state.demo) { toast(tr('Демо: открытие вымышленных вложений недоступно')); return; }
         if (!window.aster) { toast(tr('Открытие вложений доступно в настольном приложении.')); return; }
         const payload = await composeAttachmentPayload(file, source);
         if (current()) await api('composeAttachment', { ...payload, action: 'open' });

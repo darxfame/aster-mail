@@ -1189,6 +1189,8 @@
     "Изменения сохранены в Exchange": "Changes saved in Exchange",
     "Переслать встречу": "Forward meeting",
     "Ответить всем участникам": "Reply to all attendees",
+    "Если оставить поля адресатов пустыми, Exchange подставит получателей ответа.": "Leave the recipient fields empty to use Exchange’s default reply recipients.",
+    "Встреча изменилась на сервере. Откройте карточку заново перед отправкой.": "The meeting changed on the server. Reopen it before sending.",
     "Ответить организатору": "Reply to organizer",
     "весь ряд": "entire series",
     "выбранная встреча": "selected meeting",

@@ -140,14 +140,14 @@ function emails(value) {
   if (result.some(email => !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(email))) throw new Error(tr('Укажите адреса через запятую: name@company.ru'));
   return result;
 }
-function sendSOAP(data, save = false) {
+function sendSOAP(data, save = false, { automaticRecipients = false, explicitRecipients = false } = {}) {
   const to = emails(data.to), cc = emails(data.cc || ''), bcc = emails(data.bcc || '');
-  if (!save && !to.length && !cc.length && !bcc.length) throw new Error(tr('Укажите получателя'));
+  if (!save && !automaticRecipients && !to.length && !cc.length && !bcc.length) throw new Error(tr('Укажите получателя'));
   const recipients = values => values.map(email => `<t:Mailbox><t:EmailAddress>${escapeXML(email)}</t:EmailAddress></t:Mailbox>`).join('');
   const subject = `<t:Subject>${escapeXML(data.subject)}</t:Subject>`;
   const bodyType = data.bodyHtml ? 'HTML' : 'Text';
   const body = escapeXML(data.bodyHtml || data.body);
-  const recipientXML = `${to.length ? `<t:ToRecipients>${recipients(to)}</t:ToRecipients>` : ''}${cc.length || data.kind === 'reply-all' ? `<t:CcRecipients>${recipients(cc)}</t:CcRecipients>` : ''}${bcc.length ? `<t:BccRecipients>${recipients(bcc)}</t:BccRecipients>` : ''}`;
+  const recipientXML = automaticRecipients ? '' : `${to.length || explicitRecipients ? `<t:ToRecipients>${recipients(to)}</t:ToRecipients>` : ''}${cc.length || data.kind === 'reply-all' ? `<t:CcRecipients>${recipients(cc)}</t:CcRecipients>` : ''}${bcc.length ? `<t:BccRecipients>${recipients(bcc)}</t:BccRecipients>` : ''}`;
   let messageXML;
   if (data.reference && ['reply', 'reply-all', 'forward'].includes(data.kind)) {
     const kind = { reply: 'ReplyToItem', 'reply-all': 'ReplyAllToItem', forward: 'ForwardItem' }[data.kind];

@@ -30,6 +30,7 @@ class ComposeWindows {
     const sender = child.webContents;
     enableTextCopy(child, this.tr);
     const entry = { window: child, sessionId: context.account?.sessionId, context, attachmentSources: new Set([context.snapshot.data.reference?.id, context.snapshot.data.draftReference?.id, context.snapshot.selected?.id].filter(Boolean)), demo: context.demo, draftId, dirty: context.snapshot.dirty, busy: false };
+    if (context.snapshot.data.meeting) entry.eventSourceId = context.snapshot.selected?.id;
     this.entries.set(child.webContents, entry);
     child.webContents.setZoomFactor(zoom);
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

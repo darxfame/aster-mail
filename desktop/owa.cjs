@@ -272,13 +272,23 @@ class OWAClient {
       size += Buffer.from(a.content, 'base64').length;
     }
     if (size > 20 * 1024 * 1024) throw new Error(tr('Суммарный размер вложений превышает 20 МБ'));
-    if (!save && ![data.to, data.cc, data.bcc].some(value => P.emails(value || '').length)) throw new Error(tr('Укажите получателя'));
-    if (data.reference && ['reply', 'reply-all', 'forward'].includes(data.kind)) {
+    const meeting = data.meeting;
+    const hasRecipients = [data.to, data.cc, data.bcc].some(value => P.emails(value || '').length);
+    const automaticRecipients = meeting?.automaticRecipients === true && ['reply', 'reply-all'].includes(data.kind) && !hasRecipients;
+    if ((!save || meeting) && !automaticRecipients && !hasRecipients) throw new Error(tr('Укажите получателя'));
+    if (meeting) {
+      if (!['single', 'series'].includes(meeting.scope)) throw new Error('Invalid meeting scope');
+      if (data.kind === 'forward' && !P.emails(data.to || '').length) throw new Error(tr('Укажите получателей'));
+      const current = await this.eventDetails({ ...meeting.reference, scope: meeting.scope });
+      calendarEvents.assertCanMessage(current, data.kind);
+      if (!meeting.expectedChangeKey || current.changeKey !== meeting.expectedChangeKey) throw new Error(tr('Встреча изменилась на сервере. Откройте карточку заново перед отправкой.'));
+      data = { ...data, reference: { id: current.id, changeKey: current.changeKey } };
+    } else if (data.reference && ['reply', 'reply-all', 'forward'].includes(data.kind)) {
       const current = await this.message({ ...data.reference, refresh: true });
       if (!current.changeKey) throw new Error(tr('Exchange не вернул ChangeKey исходного письма. Обновите письмо перед отправкой.'));
       data = { ...data, reference: { id: current.id, changeKey: current.changeKey } };
     }
-    const xml = P.sendSOAP(data, save || attachments.length > 0);
+    const xml = P.sendSOAP(data, save || attachments.length > 0, { automaticRecipients, explicitRecipients: Boolean(meeting) });
     let response;
     try { response = await this.ews('CreateItem', xml); }
     catch (error) { throw new Error(`${error.message}${tr("\nРезультат операции может быть неизвестен. Проверьте «Черновики»")}${save ? '' : tr(' и «Отправленные»')} ${tr("в OWA перед повтором. Операция не повторялась.")}`); }

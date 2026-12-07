@@ -107,7 +107,53 @@ app.whenReady().then(async () => {
     await js('document.querySelector("#meeting-removal-form").requestSubmit()');
     await waitFor('!modalBusy && !document.querySelector("#modal").open');
     assert.equal(await js('window.asterDemo.events.some(event=>event.seriesId==="fixture-series")'),false);
-    await js(`window.invited={...structuredClone(fixtureEvent),id:'fixture-invited',isOrganizer:false,recurring:false,seriesId:undefined};window.asterDemo.events.push(invited);openMeeting(invited)`);
+    await js(`window.invited={...structuredClone(fixtureEvent),id:'fixture-invited',isOrganizer:false,recurring:false,seriesId:undefined,
+      organizer:{name:'Организатор',email:'organizer@example.test'},
+      attendees:[...fixtureEvent.attendees,{email:'you@example.com',role:'required'},{email:'optional@example.test',role:'optional'}]};
+      window.asterDemo.events.push(invited);openMeeting(invited)`);
+    await js('document.querySelector("[data-action=meeting-reply-all]").click()');
+    await waitFor('Boolean(document.querySelector("#compose-form #compose-body[contenteditable]"))');
+    assert.deepEqual(await js('["to","cc","subject"].map(name => document.querySelector("#compose-form").elements[name].value)'),
+      ['organizer@example.test, fictional@example.test', 'optional@example.test', 'Re: Вымышленная встреча']);
+    assert.equal(await js('Boolean(document.querySelector("#files") && document.querySelector("[data-action=save-draft]"))'), true);
+    await js('document.querySelector("[data-action=meeting-return]").click()');
+    await waitFor('document.querySelector("#modal").dataset.meetingCard==="true"');
+    await js('document.querySelector("[data-action=meeting-reply]").click()');
+    await waitFor('Boolean(document.querySelector("#compose-form"))');
+    assert.equal(await js('document.querySelector("#compose-form").elements.to.value'), 'organizer@example.test');
+    await js('document.querySelector("[data-action=meeting-return]").click()');
+    await waitFor('document.querySelector("#modal").dataset.meetingCard==="true"');
+    await js('document.querySelector("[data-action=meeting-forward]").click()');
+    await waitFor('Boolean(document.querySelector("#compose-form"))');
+    assert.equal(await js('document.querySelector("#compose-form").elements.to.value'), '');
+    await js('document.querySelector("[data-action=meeting-return]").click()');
+    await waitFor('document.querySelector("#modal").dataset.meetingCard==="true"');
+    await js(`document.querySelector('#modal').close();
+      state.demo=false;state.account={server:'https://mail.example.test',username:'fictional',sessionId:'fictional'};
+      window.meetingWrites=[];window.occurrence={...invited,recurring:true,changeKey:'occurrence-key'};
+      api=async(operation,data)=>{
+        if(operation==='eventDetails') return data.scope==='series'
+          ? {...occurrence,id:'fixture-master',changeKey:'master-key',title:'Вымышленный ряд'} : occurrence;
+        if(operation==='identity') return {emails:['you@example.com']};
+        if(operation==='send') { meetingWrites.push(data); return true; }
+        return [];
+      };
+      await openMeeting(occurrence);
+      document.querySelector('#meeting-scope').value='series';document.querySelector('[data-action=meeting-reply-all]').click()`);
+    await waitFor('Boolean(document.querySelector("#compose-form"))');
+    assert.match(await js('document.querySelector("#modal .modal-header").textContent'), /Вымышленный ряд · весь ряд/);
+    await fs.writeFile(path.join(output, 'meeting-reply-all.png'), (await window.webContents.capturePage()).toPNG());
+    await js(`document.querySelector('#compose-body').innerHTML='<strong>Fictional reply</strong>';
+      document.querySelector('#compose-form').requestSubmit()`);
+    await waitFor('meetingWrites.length === 1 && !document.querySelector("#modal").open');
+    const sentMeeting = await js('meetingWrites[0]');
+    assert.equal(sentMeeting.kind, 'reply-all');
+    assert.deepEqual(sentMeeting.meeting, {
+      reference: { id: 'fixture-invited', changeKey: 'occurrence-key' }, scope: 'series',
+      expectedChangeKey: 'master-key', automaticRecipients: false,
+    });
+    assert.match(sentMeeting.bodyHtml, /<strong>Fictional reply<\/strong>/);
+    await js(`state.demo=true;state.account=null;openMeeting(invited)`);
     await js(`state.demo=false;state.account={server:'https://mail.example.test',username:'fictional',sessionId:'fictional'};state.view='mail';api=async (operation,data)=>{if(operation==='respond'){window.rsvpWrite=data;return {status:'accepted'};}return [];};`);
     await js(`document.querySelector('[data-action=rsvp][data-send-response=false]').click()`);
     await waitFor(`window.rsvpWrite && !document.querySelector('#modal').open`);
@@ -162,7 +208,7 @@ app.whenReady().then(async () => {
     await js(`proposedEvent.isOrganizer = true; await openMessage(proposalMail.id, state.generation, { markRead: false }); document.querySelector('[data-action="decline-meeting-time"]').click();`);
     await waitFor(`proposalCalls.length === 2`);
     assert.deepEqual(await js('proposalCalls[1]'), { operation: 'move', data: { ref: { id: 'proposal', changeKey: 'mail-key' }, folder: 'archive' } });
-    console.log('PASS: meeting duration, proposed time actions, calendar navigation, removal scopes, permissions and protection against replay.');
+    console.log('PASS: rich meeting replies and forwarding, series scope, meeting duration, proposed time actions, calendar navigation, removal permissions and protection against replay.');
   } catch (error) {
     console.error(error);
     code = 1;

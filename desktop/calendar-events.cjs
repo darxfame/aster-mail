@@ -71,11 +71,14 @@ function updateSOAP(current, changes, sendUpdates = 'all') {
   const recipients = notify ? sendUpdates === 'changed' ? 'SendToChangedAndSaveCopy' : 'SendToAllAndSaveCopy' : 'SendToNone';
   return P.soap(`<m:UpdateItem ConflictResolution="NeverOverwrite" SendMeetingInvitationsOrCancellations="${recipients}"><m:ItemChanges><t:ItemChange><t:ItemId Id="${P.escapeXML(current.id)}" ChangeKey="${P.escapeXML(current.changeKey)}"/><t:Updates>${fields.join('')}</t:Updates></t:ItemChange></m:ItemChanges></m:UpdateItem>`);
 }
+function assertCanMessage(current, kind) {
+  if (!['reply', 'reply-all', 'forward'].includes(kind) || current.cancelled) throw new Error(tr('Некорректное действие или встреча отменена'));
+  if (kind === 'reply' && current.canReply === false || kind === 'reply-all' && current.canReplyAll === false) throw new Error(tr('Ответ на эту встречу недоступен'));
+  if (kind === 'forward' && current.forwardingAllowed === false) throw new Error(tr('Пересылка этой встречи запрещена организатором'));
+}
 function messageSOAP(current, data) {
+  assertCanMessage(current, data.kind);
   const type = { reply: 'ReplyToItem', 'reply-all': 'ReplyAllToItem', forward: 'ForwardItem' }[data.kind];
-  if (!type || current.cancelled) throw new Error(tr('Некорректное действие или встреча отменена'));
-  if ((data.kind === 'reply' && current.canReply === false) || (data.kind === 'reply-all' && current.canReplyAll === false)) throw new Error(tr('Ответ на эту встречу недоступен'));
-  if (data.kind === 'forward' && current.forwardingAllowed === false) throw new Error(tr('Пересылка этой встречи запрещена организатором'));
   if (typeof data.body !== 'string' || data.body.length > 1000000) throw new Error(tr('Некорректное сообщение'));
   const emails = data.kind === 'forward' ? P.emails(data.to) : [];
   if (data.kind === 'forward' && !emails.length) throw new Error(tr('Укажите получателей'));
@@ -93,4 +96,4 @@ function removeRequest(current) {
   return { action: 'DeleteItem', xml: P.soap(`<m:DeleteItem DeleteType="MoveToDeletedItems" SendMeetingCancellations="SendToNone" SuppressReadReceipts="true"><m:ItemIds><t:ItemId ${reference}/></m:ItemIds></m:DeleteItem>`) };
 }
 
-module.exports = { normalize, itemXML, getSOAP, updateSOAP, messageSOAP, imageData, removeRequest };
+module.exports = { normalize, itemXML, getSOAP, updateSOAP, assertCanMessage, messageSOAP, imageData, removeRequest };

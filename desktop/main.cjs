@@ -787,6 +787,7 @@ app.whenReady().then(async () => {
       if (serverWrite) activeServerWrites++;
       if (composeEntry) {
         if (!composeEntry.demo && (!client || client.syncId !== composeEntry.sessionId)) throw new Error(tr('Сессия аккаунта завершена'));
+        if (operation === 'contentImages' && data.kind === 'event' && composeEntry.eventSourceId !== data.ref.id) throw new Error('Invalid content reference');
         if (operation === 'composeContext') return { ok: true, value: composeEntry.context };
         if (operation === 'composeReady') { composeEntry.ready(); return { ok: true, value: true }; }
         if (operation === 'closeCompose') { if (!composeEntry.busy) composeEntry.window.close(); return { ok: true, value: true }; }
@@ -975,7 +976,7 @@ app.whenReady().then(async () => {
         const revision = previewRevision = attachmentPreviews.begin(sender);
         const C = require('./compose-attachments.cjs');
         const sources = composeEntry ? composeEntry.attachmentSources : new Set([data.source?.id].filter(Boolean));
-        const file = await C.resolve(data, { client: active, sources, assertActive, allowEvents: !composeEntry }); assertActive();
+        const file = await C.resolve(data, { client: active, sources, assertActive, allowEvents: !composeEntry || composeEntry.eventSourceId === data.source?.id }); assertActive();
         if (data.action === 'preview') {
           attachmentPreviews.assertCurrent(sender, revision);
           const result = C.preview(file);

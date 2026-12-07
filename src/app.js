@@ -880,6 +880,7 @@ async function compose(mode = 'new', contact = null, snapshot = null, options = 
   const request = ++composeSequence, generation = state.generation, modalVersion = modalSequence;
   if (!ready()) return connectModal();
   let m = options.message || state.selected;
+  const meeting = snapshot?.data.meeting || options.meeting;
   const composeAccount = state.account, composeDemo = state.demo, draftMode = mode === 'draft';
   const current = () => request === composeSequence && generation === state.generation && modalVersion === modalSequence && composeAccount === state.account && composeDemo === state.demo && !modalBusy && (!options.current || options.current());
   if (draftMode) {
@@ -894,7 +895,8 @@ async function compose(mode = 'new', contact = null, snapshot = null, options = 
   if (!current()) return;
   if (draftMode && [...(m.to || []), ...(m.cc || []), ...(m.bcc || [])].some(person => !person.email)) throw new Error(tr('Черновик содержит получателя без SMTP-адреса. Откройте его в OWA, чтобы не потерять адресата.'));
   let recipients = draftMode ? { to: m.to.map(person => person.email).join(', '), cc: m.cc.map(person => person.email).join(', '), bcc: (m.bcc || []).map(person => person.email).join(', ') } : { to: contact?.email || '', cc: '', bcc: '' };
-  if (!snapshot && mode.startsWith('reply')) {
+  if (options.recipients) recipients = options.recipients;
+  else if (!snapshot && mode.startsWith('reply')) {
     const identity = state.demo ? { emails: ['you@example.com'] } : await api('identity');
     if (mode === 'reply-all' && !sent && !identity.emails.length) throw new Error(tr('OWA не вернул ваш почтовый адрес. Для «Ответить всем» подключитесь с основным email вместо DOMAIN\\login.'));
     recipients = window.asterRecipients.reply(m, identity.emails, mode === 'reply-all', sent);
@@ -902,9 +904,18 @@ async function compose(mode = 'new', contact = null, snapshot = null, options = 
   if (!current()) return;
   if (snapshot) recipients = snapshot.fields;
   const prefix = mode === 'forward' ? 'Fwd: ' : 'Re: ';
-  modal(draftMode ? tr('Продолжить черновик') : mode === 'forward' ? tr('Переслать письмо') : mode.startsWith('reply') ? tr('Ответить') : tr('Новое письмо'), state.demo ? tr('Деморежим: письмо не будет отправлено на сервер.') : `${tr("Отправка через корпоративный Exchange по")} ${state.account?.server.startsWith('https:') ? 'HTTPS' : 'HTTP'}.`, `<form id="compose-form"><div class="compose-fields">${field('to', tr('Кому · адреса через запятую'), recipients.to)}${field('cc', tr('Копия'), recipients.cc)}${field('bcc', tr('Скрытая копия'), recipients.bcc || '')}${field('subject', tr('Тема'), draftMode ? m.subject : mode === 'new' ? '' : `${prefix}${m.subject.replace(/^(Re|Fwd):\s*/i, '')}`)}<div class="compose-message-area"><div class="compose-editor-field" id="compose-editor-field"></div>${!draftMode && mode !== 'new' && m ? `<details class="compose-history"><summary>${tr("Предыдущая переписка ·")} ${esc(m.from.name || m.from.email)}</summary><button type="button" class="secondary" id="edit-history">${tr("Редактировать")}</button><p class="form-note">${tr("При редактировании сохраняются текст и форматирование; изображения из цитаты не переносятся.")}</p><div id="compose-history-body"></div></details>` : ''}</div>${useServer ? tr('<p class="form-note">Подпись OWA добавится при отправке:</p><div id="compose-signature-preview"></div>') : ''}<label class="attachment-picker">${icon('clip')}<input id="files" type="file" multiple aria-label="${tr("Прикрепить файлы")}"><span>${tr("Или перетащите файлы в окно письма")}</span></label><div id="picked-files" class="picked-files"></div><p class="form-note">${tr("Вложения до 20 МБ суммарно. Предыдущая переписка будет включена в письмо; пересылка сохраняет исходные вложения.")}</p></div><div class="compose-footer">${formError()}<div class="modal-footer"><button type="button" class="secondary" data-action="save-draft">${tr("Сохранить черновик")}</button><button class="primary" type="submit">${icon('send')}${tr("Отправить")}</button></div></div></form>`);
+  const meetingTitle = meeting && tr({ forward: 'Переслать встречу', 'reply-all': 'Ответить всем участникам', reply: 'Ответить организатору' }[mode]);
+  const meetingScopeLabel = meeting && (meeting.scope === 'series' ? tr('весь ряд') : tr('выбранная встреча'));
+  const description = meeting
+    ? [m.subject, meetingScopeLabel, state.demo && tr('Деморежим: письмо не будет отправлено на сервер.')].filter(Boolean).join(' · ')
+    : state.demo ? tr('Деморежим: письмо не будет отправлено на сервер.') : `${tr("Отправка через корпоративный Exchange по")} ${state.account?.server.startsWith('https:') ? 'HTTPS' : 'HTTP'}.`;
+  const meetingNote = meeting && (mode === 'forward'
+    ? tr('Exchange перешлёт приглашение с исходной встречей и вложениями. Организатор может запретить пересылку.')
+    : tr('Это письмо в обсуждении встречи. Ваш статус участия не изменится.'));
+  modal(meetingTitle || (draftMode ? tr('Продолжить черновик') : mode === 'forward' ? tr('Переслать письмо') : mode.startsWith('reply') ? tr('Ответить') : tr('Новое письмо')), description, `<form id="compose-form"><div class="compose-fields">${field('to', tr('Кому · адреса через запятую'), recipients.to)}${field('cc', tr('Копия'), recipients.cc)}${field('bcc', tr('Скрытая копия'), recipients.bcc || '')}${field('subject', tr('Тема'), draftMode ? m.subject : mode === 'new' ? '' : `${prefix}${m.subject.replace(/^(Re|Fwd):\s*/i, '')}`)}${meetingNote ? `<p class="form-note">${meetingNote}</p>` : ''}${meeting?.automaticRecipients ? `<p class="form-note">${tr('Если оставить поля адресатов пустыми, Exchange подставит получателей ответа.')}</p>` : ''}<div class="compose-message-area"><div class="compose-editor-field" id="compose-editor-field"></div>${!draftMode && mode !== 'new' && m ? `<details class="compose-history"><summary>${tr("Предыдущая переписка ·")} ${esc(m.from?.name || m.from?.email || m.subject)}</summary><button type="button" class="secondary" id="edit-history">${tr("Редактировать")}</button><p class="form-note">${tr("При редактировании сохраняются текст и форматирование; изображения из цитаты не переносятся.")}</p><div id="compose-history-body"></div></details>` : ''}</div>${useServer ? tr('<p class="form-note">Подпись OWA добавится при отправке:</p><div id="compose-signature-preview"></div>') : ''}<label class="attachment-picker">${icon('clip')}<input id="files" type="file" multiple aria-label="${tr("Прикрепить файлы")}"><span>${tr("Или перетащите файлы в окно письма")}</span></label><div id="picked-files" class="picked-files"></div><p class="form-note">${tr("Вложения до 20 МБ суммарно. Предыдущая переписка будет включена в письмо; пересылка сохраняет исходные вложения.")}</p></div><div class="compose-footer">${formError()}<div class="modal-footer">${meeting && !isComposeWindow ? `<button type="button" class="secondary" data-action="meeting-return">${tr('Назад к карточке')}</button>` : ''}<button type="button" class="secondary" data-action="save-draft">${tr("Сохранить черновик")}</button><button class="primary" type="submit">${icon('send')}${tr("Отправить")}</button></div></div></form>`);
   $('#modal').classList.add('compose-dialog');
   composeData = { kind: draftMode ? 'new' : mode, reference: !draftMode && mode !== 'new' && m ? ref(m) : null, attachments: [], signature: useServer ? source : null, draftReference: draftMode ? ref(m) : null, draftOriginal: draftMode ? m : null };
+  if (meeting) composeData.meeting = meeting;
   if (options.message) composeData.sourceMessage = m;
   if (snapshot) composeData = { ...snapshot.data, attachments: snapshot.files.map(file => new File([Uint8Array.from(atob(file.content), c => c.charCodeAt(0))], file.name, { type: file.type })) };
 
@@ -946,12 +957,12 @@ async function compose(mode = 'new', contact = null, snapshot = null, options = 
     $('#picked-files').before(note);
   }
   if ((draftMode || mode === 'forward') && m) {
-    for (const attachment of m.attachments || []) $('#picked-files').before(composeAttachmentCard(attachment, ref(m)));
+    for (const attachment of m.attachments || []) $('#picked-files').before(composeAttachmentCard(attachment, meeting ? { ...ref(m), kind: 'event' } : ref(m)));
   }
   if (useServer) renderSignaturePreview($('#compose-signature-preview'), source);
   if (!draftMode && mode !== 'new' && m) {
     const target = $('#compose-history-body');
-    if (m.html) window.asterRichContent.render(target, m.html, { dark: state.theme === 'dark', title: tr('Предыдущая переписка'), loadImages: () => m.contentImages ||= state.demo ? demoContentImages(m.html) : api('contentImages', { ref: ref(m), kind: 'message' }), openLink: url => window.aster ? api('openLink', { url }).catch(showError) : toast(`${tr("Демо: ссылка")} ${url}`) });
+    if (m.html) window.asterRichContent.render(target, m.html, { dark: state.theme === 'dark', title: tr('Предыдущая переписка'), loadImages: () => m.contentImages ||= state.demo ? demoContentImages(m.html) : api('contentImages', { ref: ref(m), kind: meeting ? 'event' : 'message' }), openLink: url => window.aster ? api('openLink', { url }).catch(showError) : toast(`${tr("Демо: ссылка")} ${url}`) });
     else target.textContent = m.text || m.preview || '';
     $('#edit-history').addEventListener('click', event => {
       markModalDirty();
@@ -981,7 +992,7 @@ async function compose(mode = 'new', contact = null, snapshot = null, options = 
   }
   // File drops inside the script-free preview frame do not bubble to the dialog.
   window.asterRecipients.decorate($('#compose-form'), [...(snapshot?.recipientPeople || []), contact, m?.from, ...(m?.to || []), ...(m?.cc || []), ...(m?.bcc || [])]);
-  if (mode === 'new' && !snapshot && !recipients.to) $('#participant-add-to')?.focus({ preventScroll: true });
+  if ((mode === 'new' || meeting && mode === 'forward') && !snapshot && !recipients.to) $('#participant-add-to')?.focus({ preventScroll: true });
   else if (mode.startsWith('reply') && !snapshot) $('#compose-body')?.focus();
   mountQuickReplies($('#compose-form'), composeData);
   if (options.text) markModalDirty();
@@ -1225,7 +1236,11 @@ async function sendCompose(save) {
   if (!window.asterRecipients.commit(form)) return;
   if (!save && !form.reportValidity()) return;
   await submitForm(form, async data => {
-    if (!save && ![data.to, data.cc, data.bcc].some(value => value?.trim())) throw new Error(tr('Укажите получателя.'));
+    const meeting = composition.meeting, source = composition.sourceMessage || state.selected;
+    const hasRecipients = [data.to, data.cc, data.bcc].some(value => value?.trim());
+    const automaticRecipients = meeting?.automaticRecipients === true && !hasRecipients;
+    if ((!save || meeting) && !automaticRecipients && !hasRecipients) throw new Error(tr('Укажите получателя.'));
+    if (meeting && composition.kind === 'forward' && !data.to.trim()) throw new Error(tr('Укажите получателей'));
     const inline = [];
     let extraHtml = '', extraText = '';
     if (composeData.signature) {
@@ -1251,8 +1266,8 @@ async function sendCompose(save) {
       extraHtml += `<blockquote>${history.bodyHtml}</blockquote>`;
       data.replaceBody = true;
     }
-    if (demo && composeData.reference && !composeData.historyEditor && state.selected) {
-      const original = state.selected.html || `<div style="white-space:pre-wrap">${esc(state.selected.text || '')}</div>`;
+    if (demo && composeData.reference && !composeData.historyEditor && source) {
+      const original = source.html || `<div style="white-space:pre-wrap">${esc(source.text || '')}</div>`;
       extraHtml += `<blockquote>${window.asterRichContent.sanitize(original).body.innerHTML}</blockquote>`;
     }
     const pasted = [];
@@ -1271,20 +1286,21 @@ async function sendCompose(save) {
     if (!current()) return;
     if (state.demo) {
       const addresses = value => (value || '').split(/[,;\n]/).map(email => email.trim()).filter(Boolean).map(email => ({ name: '', email }));
+      const recipients = automaticRecipients ? window.asterRecipients.reply(source, ['you@example.com'], composition.kind === 'reply-all') : data;
       if (draft) window.asterDemo.messages = window.asterDemo.messages.filter(message => message.id !== draft.id);
-      const storedAttachments = (draft?.attachments || (composeData.kind === 'forward' ? state.selected?.attachments : null) || []).concat(attachments.map((attachment, index) => ({ id: `demo-file-${Date.now()}-${index}`, name: attachment.name, size: Math.floor(attachment.content.length * 3 / 4), type: attachment.type, contentId: attachment.contentId || '', inline: attachment.inline === true })));
+      const storedAttachments = (draft?.attachments || (composeData.kind === 'forward' ? source?.attachments : null) || []).concat(attachments.map((attachment, index) => ({ id: `demo-file-${Date.now()}-${index}`, name: attachment.name, size: Math.floor(attachment.content.length * 3 / 4), type: attachment.type, contentId: attachment.contentId || '', inline: attachment.inline === true })));
       window.asterDemo.messages.unshift({
         id: draft?.id || `demo-${Date.now()}`, changeKey: `demo-${Date.now()}`, subject: data.subject || tr('(Без темы)'),
-        from: { name: tr('Вы'), email: 'you@example.com' }, to: addresses(data.to), cc: addresses(data.cc), bcc: addresses(data.bcc),
+        from: { name: tr('Вы'), email: 'you@example.com' }, to: addresses(recipients.to), cc: addresses(recipients.cc), bcc: addresses(data.bcc),
         date: new Date().toISOString(), preview: data.body.slice(0, 130), text: data.body,
         contentImages: { images: { ...(draft?.contentImages?.images || {}), ...Object.fromEntries(inline.map(a => [`cid:${a.contentId}`, `data:${a.type};base64,${a.content}`])) }, errors: {} },
         html: data.bodyHtml,
         read: true, isDraft: save, flagged: false, attachments: storedAttachments, hasAttachments: !!storedAttachments.length, folder: save ? 'drafts' : 'sentitems',
       });
     } else {
-      const { signature, editor, historyEditor, draftReference, draftOriginal, draftInitial, ...outgoing } = composeData;
+      const { signature, editor, historyEditor, draftReference, draftOriginal, draftInitial, meeting, sourceMessage, ...outgoing } = composition;
       if (draftReference) await api('editDraft', { ...data, action: save ? 'save' : 'send', ref: draftReference, attachments });
-      else await api(save ? 'draft' : 'send', { ...data, ...outgoing, attachments });
+      else await api(save ? 'draft' : 'send', { ...data, ...outgoing, attachments, ...(meeting ? { meeting: { ...meeting, automaticRecipients } } : {}) });
     }
     setModalDirty(false);
     $('#modal').close(); toast(state.demo ? `${tr("Демо: письмо")} ${save ? tr('сохранено в черновиках') : tr('добавлено в отправленные')}` : save ? tr('Черновик сохранён в Exchange') : tr('Письмо отправлено'));
@@ -1650,7 +1666,6 @@ document.addEventListener('submit', event => {
   }
   if (form.id === 'meeting-reminder-form') { submitMeetingReminder(form); return; }
   if (form.id === 'meeting-local-reminders-form') { submitLocalMeetingReminders(form); return; }
-  if (form.id === 'meeting-message-form') { submitMeetingMessage(form); return; }
   if (form.id === 'meeting-removal-form') { submitMeetingRemoval(form); return; }
   if (form.id === 'event-form' && form.dataset.editing === 'true') { submitMeetingEdit(form); return; }
   if (form.id === 'directory-form') { searchDirectory(form); return; }
@@ -1859,7 +1874,7 @@ function confirmDiscardChanges() {
   return !modalDirty || confirm(tr('Закрыть без сохранения изменений?'));
 }
 for (const name of ['input', 'change']) document.addEventListener(name, event => {
-  if (event.target.closest('#compose-form, #event-form, #meeting-message-form, #meeting-reminder-form, #meeting-local-reminders-form')) setModalDirty(true);
+  if (event.target.closest('#compose-form, #event-form, #meeting-reminder-form, #meeting-local-reminders-form')) setModalDirty(true);
 });
 $('#modal').addEventListener('close', () => {
   if ($('#modal').open) return;
