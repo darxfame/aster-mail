@@ -11,7 +11,7 @@ const { windowsChrome } = require('./window-chrome.cjs');
 const { enableTextCopy } = require('./text-copy.cjs');
 let composeWindows, moduleHost, moduleProfile;
 const { Updates, openInstallerFile } = require('./updates.cjs');
-const { AttachmentFiles, safeName } = require('./attachment-files.cjs');
+const { AttachmentFiles, openAttachmentPath, safeName } = require('./attachment-files.cjs');
 let attachmentFiles, attachmentPreviews;
 const { AttachmentPreviews } = require('./attachment-previews.cjs');
 const { writeAttachment } = require('./attachment-trust.cjs');
@@ -107,7 +107,7 @@ function mcpHost() {
     attachment: async (action, file, guard) => {
       guard(); const owner = window.webContents;
       if (action === 'close_preview') { attachmentPreviews.close(owner); return true; }
-      if (action === 'open') return attachmentFiles.open({ name: file.name, load: async () => file.bytes, assertActive: guard });
+      if (action === 'open') return attachmentFiles.open({ name: file.name, load: async () => file.bytes, assertActive: guard, parent: window });
       if (action === 'save') {
         reveal(); const chosen = await dialog.showSaveDialog(window, { defaultPath: safeName(file.name) }); guard();
         if (chosen.canceled) return false;
@@ -704,7 +704,8 @@ app.whenReady().then(async () => {
   });
 
   attachmentPreviews = new AttachmentPreviews({ BrowserWindow, session });
-  attachmentFiles = new AttachmentFiles(path.join(app.getPath('userData'), 'opened-attachments'), file => shell.openPath(file));
+  attachmentFiles = new AttachmentFiles(path.join(app.getPath('userData'), 'opened-attachments'),
+    (file, context) => openAttachmentPath(file, { ...context, app, shell, dialog }));
   try { await attachmentFiles.clear(); } catch (error) { attachmentCleanupError = error.message; }
   updates = new Updates({ directory: path.join(app.getPath('userData'), 'updates'), installed: app.getVersion(),
     // Node fetch has no access to Electron OWA cookies and supports manual redirects.
@@ -962,7 +963,7 @@ app.whenReady().then(async () => {
         return { ok: true, value: true };
       }
       if (operation === 'composeAttachment') {
-        if (!['preview', 'open', 'close'].includes(data.action)) throw new Error('Invalid attachment action');
+        if (!['open-or-preview', 'open', 'close'].includes(data.action)) throw new Error('Invalid attachment action');
         const active = client, epoch = accountEpoch;
         const sender = event.sender;
         let previewRevision;
@@ -977,13 +978,15 @@ app.whenReady().then(async () => {
         const C = require('./compose-attachments.cjs');
         const sources = composeEntry ? composeEntry.attachmentSources : new Set([data.source?.id].filter(Boolean));
         const file = await C.resolve(data, { client: active, sources, assertActive, allowEvents: !composeEntry || composeEntry.eventSourceId === data.source?.id }); assertActive();
-        if (data.action === 'preview') {
-          attachmentPreviews.assertCurrent(sender, revision);
+        const parent = composeEntry?.window || window;
+        const open = () => attachmentFiles.open({ name: file.name, load: async () => file.bytes, assertActive, parent });
+        if (data.action === 'open-or-preview') {
           const result = C.preview(file);
-          if (result.kind === 'pdf') return { ok: true, value: await attachmentPreviews.open(file, { owner: sender, revision, assertActive, parent: composeEntry?.window || window }) };
+          if (result.kind === 'pdf') return { ok: true, value: await attachmentPreviews.open(file, { owner: sender, revision, assertActive, parent }) };
+          if (result.kind === 'external') await open();
           return { ok: true, value: result };
         }
-        return { ok: true, value: await attachmentFiles.open({ name: file.name, load: async () => file.bytes, assertActive }) };
+        return { ok: true, value: await open() };
       }
       if (operation === 'moduleAuthorCatalog') return { ok: true, value: await require('./module-catalog.cjs').browse({ net, session }, event.sender, path.join(app.getPath('userData'), 'modules')) };
       if (operation === 'moduleInstallApproved') {
@@ -1139,7 +1142,7 @@ app.whenReady().then(async () => {
         const message = await activeClient.message({ ...data.ref, refresh: true }); assertActive();
         const file = message.attachments.find(file => file.id === data.id);
         if (!file) throw new Error(tr('Вложение не найдено в письме. Обновите письмо.'));
-        return { ok: true, value: await attachmentFiles.open({ name: file.name, load: () => activeClient.attachment(file.id), assertActive }) };
+        return { ok: true, value: await attachmentFiles.open({ name: file.name, load: () => activeClient.attachment(file.id), assertActive, parent: window }) };
       }
       if (operation === 'attachment') {
         if (typeof data.id !== 'string' || typeof data.name !== 'string') throw new Error('Invalid attachment');

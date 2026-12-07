@@ -38,17 +38,29 @@ test('closing a compose preview during a server read prevents a late external op
   const source = fs.readFileSync(require.resolve('../desktop/main.cjs'), 'utf8');
   const block = source.slice(source.indexOf("      if (operation === 'composeAttachment')"), source.indexOf("      if (!client) throw", source.indexOf("      if (operation === 'composeAttachment')")));
   const sender = { isDestroyed: () => false }, previews = new AttachmentPreviews({});
-  let finish, opened = 0;
-  const entry = { attachmentSources: new Set(['draft']), demo: false };
-  const context = vm.createContext({ tr: value => value, accountEpoch: 1, client: { syncId: 'account', message: () => new Promise(resolve => { finish = resolve; }), attachment: async () => Buffer.from('text') },
+  let finish, opened = 0, downloads = 0;
+  const entry = { attachmentSources: new Set(['draft']), demo: false, window: {} };
+  const context = vm.createContext({ tr: value => value, accountEpoch: 1, client: {
+    syncId: 'account', message: () => new Promise(resolve => { finish = resolve; }),
+    attachment: async () => { downloads++; return Buffer.from('fictional'); },
+  },
     composeWindows: { entries: new Map([[sender, entry]]) }, attachmentPreviews: previews,
-    attachmentFiles: { open: async () => { opened++; } }, require: () => require('../desktop/compose-attachments.cjs') });
+    attachmentFiles: { open: async ({ name, load, assertActive, parent }) => {
+      assertActive(); assert.equal(name, 'agenda.docx'); assert.equal(parent, entry.window);
+      assert.equal((await load()).toString(), 'fictional'); opened++;
+    } }, require: () => require('../desktop/compose-attachments.cjs') });
   const run = vm.runInContext(`(async function(operation, data, event, composeEntry) { ${block} })`, context);
-  const reading = run('composeAttachment', { action: 'open', source: { id: 'draft' }, id: 'file', sessionId: 'account' }, { sender }, entry);
+  const previewAttachment = () => run('composeAttachment', { action: 'open-or-preview', source: { id: 'draft' }, id: 'file', sessionId: 'account' }, { sender }, entry);
+  const reading = previewAttachment();
   await Promise.resolve();
   await run('composeAttachment', { action: 'close', sessionId: 'account' }, { sender }, entry);
-  finish({ attachments: [{ id: 'file', name: 'notes.txt', size: 4 }] });
+  const message = { attachments: [{ id: 'file', name: 'agenda.docx', size: 9 }] };
+  finish(message);
   await assert.rejects(reading, /закрыт/); assert.equal(opened, 0);
+  const active = previewAttachment();
+  finish(message);
+  assert.equal((await active).value.kind, 'external');
+  assert.equal(opened, 1); assert.equal(downloads, 1);
 });
 test('meeting attachments use fresh calendar membership and preserve session and compose boundaries', async () => {
   let active = true, reads = 0, downloads = 0;

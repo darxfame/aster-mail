@@ -55,10 +55,17 @@ app.whenReady().then(async () => {
     await fs.writeFile(path.join(output,'attachment.png'),(await window.webContents.capturePage()).toPNG());
     await js('document.querySelector("[data-close-mail-preview]").click()');
     // A delayed native response after close must not replace the current reader.
-    await js(`window.originalApi=api;window.aster={};state.demo=false;window.previewCalls=[];api=async(op,data)=>{previewCalls.push(data.action);if(data.action==='preview')return new Promise(resolve=>window.finishPreview=resolve);return true;};window.pendingPreview=previewMailAttachment(document.querySelector('[data-action=preview-attachment]'));void 0`);
+    await js(`window.originalApi=api;window.aster={};state.demo=false;window.previewCalls=[];api=async(op,data)=>{previewCalls.push(data.action);if(data.action==='open-or-preview')return new Promise(resolve=>window.finishPreview=resolve);return true;};window.pendingPreview=previewMailAttachment(document.querySelector('[data-action=preview-attachment]'));void 0`);
     await js('closeMailAttachmentPreview();finishPreview({kind:"text",text:"STALE PREVIEW"});pendingPreview');
-    assert.deepEqual(await js('previewCalls'), ['preview', 'close']);
+    assert.deepEqual(await js('previewCalls'), ['open-or-preview', 'close']);
     assert.equal(await js('document.querySelector("#reader").textContent.includes("STALE PREVIEW")'), false);
+    await js(`
+      state.selected.attachments.push({id:'office',name:'agenda.docx',size:10});
+      renderReader();window.previewCalls=[];
+      window.pendingPreview=previewMailAttachment(document.querySelector('[data-action=preview-attachment][data-id=office]'));void 0`);
+    await js('finishPreview({kind:"external"});pendingPreview');
+    assert.deepEqual(await js('previewCalls'), ['open-or-preview', 'close']);
+    assert.equal(await js('!document.querySelector(".reader-attachment-preview") && !document.querySelector(".reader-scroll").hidden'), true);
     await js('api=originalApi;delete window.aster;state.demo=true;document.querySelector(".reader-scroll").scrollTop=0');
     for (const [width, zoom] of [[1280,1],[640,1],[1280,2]]) {
       window.setSize(width,850);window.webContents.setZoomFactor(zoom);

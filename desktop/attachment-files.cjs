@@ -2,13 +2,35 @@ const tr = require('../src/i18n.js').text;
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const { pathToFileURL } = require('node:url');
 const { writeAttachment } = require('./attachment-trust.cjs');
+const runFile = promisify(execFile);
 
 const openExtensions = new Set(['.pdf', '.txt', '.log', '.md', '.json', '.csv', '.rtf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.odt', '.ods', '.odp', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff', '.heic', '.eml', '.msg', '.zip', '.7z', '.rar', '.tar', '.gz', '.bz2', '.xz', '.pages', '.numbers', '.key']);
 function safeName(value) {
   const name = String(value || '').split(/[\\/]/).at(-1).replace(/[<>:"|?*\x00-\x1f\x7f]/g, '_').replace(/[. ]+$/, '').slice(-180);
   if (!name || /^\.+$/.test(name)) throw new Error(tr('Некорректное имя вложения'));
   return /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) ? `_${name}` : name;
+}
+async function openAttachmentPath(file, { app, shell, dialog, parent, assertActive, platform = process.platform, openApplication = runFile }) {
+  assertActive();
+  // Windows shell.openPath already supplies the system Open With dialog for unassociated files.
+  if (platform !== 'darwin' || app.getApplicationNameForProtocol(pathToFileURL(file).href)) return shell.openPath(file);
+  const options = {
+    title: tr('Выберите приложение для вложения'),
+    defaultPath: '/Applications',
+    properties: ['openFile'],
+    filters: [{ name: tr('Приложения'), extensions: ['app'] }],
+  };
+  const choice = await (parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options));
+  assertActive();
+  if (choice.canceled) return false;
+  const application = choice.filePaths[0];
+  if (!application || path.extname(application).toLowerCase() !== '.app') return 'Invalid application';
+  try { await openApplication('/usr/bin/open', ['-a', application, file]); } catch { return 'Failed to open path'; }
+  return '';
 }
 class AttachmentFiles {
   constructor(directory, openPath, { now = Date.now, maxFiles = 20, maxBytes = 100 * 1024 * 1024, maxAge = 30 * 60000, write = writeAttachment } = {}) {
@@ -53,7 +75,7 @@ class AttachmentFiles {
     this.generation++;
     fsSync.rmSync(this.directory, { recursive: true, force: true });
   }
-  async open({ name, load, assertActive }) {
+  async open({ name, load, assertActive, parent }) {
     name = safeName(name);
     if (!openExtensions.has(path.extname(name).toLowerCase())) throw new Error(tr('Этот тип вложения можно только сохранить через «Сохранить как…».'));
     const generation = this.generation;
@@ -71,7 +93,11 @@ class AttachmentFiles {
         directory = await fs.mkdtemp(path.join(this.directory, 'file-')); check();
         const file = path.join(directory, name);
         await this.write(file, bytes, { assertActive: check }); check();
-        const error = await this.openPath(file); check();
+        const error = await this.openPath(file, { assertActive: check, parent }); check();
+        if (error === false) {
+          await fs.rm(directory, { recursive: true, force: true });
+          return false;
+        }
         if (error) throw new Error(tr('Не удалось открыть вложение. Установите приложение для этого типа файла или используйте «Сохранить как…».'));
         return true;
       } catch (error) {
@@ -84,4 +110,4 @@ class AttachmentFiles {
     });
   }
 }
-module.exports = { AttachmentFiles, safeName };
+module.exports = { AttachmentFiles, openAttachmentPath, safeName };

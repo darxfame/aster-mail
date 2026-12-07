@@ -145,9 +145,15 @@ async function previewComposeAttachment(file, source, opener) {
     } else {
       const payload = await composeAttachmentPayload(file, source);
       if (!current()) return;
-      result = await api('composeAttachment', { ...payload, action: 'preview' });
+      result = await api('composeAttachment', { ...payload, action: 'open-or-preview' });
     }
     if (!current()) return;
+    if (result.kind === 'external') {
+      closeAttachmentPreview();
+      if (eventSource && state.demo) toast(tr('Демо: открытие вымышленных вложений недоступно'));
+      else if (!window.aster) toast(tr('Открытие вложений доступно в настольном приложении.'));
+      return;
+    }
     body.replaceChildren();
     if (result.kind === 'image') {
       const image = document.createElement('img'); image.alt = file.name;
@@ -163,10 +169,8 @@ async function previewComposeAttachment(file, source, opener) {
       if (result.truncated) { const note = document.createElement('p'); note.textContent = tr('Показаны первые 100 КБ файла.'); body.append(note); }
     } else if (result.kind === 'pdf') {
       const note = document.createElement('p'); note.textContent = tr('PDF открыт в отдельном окне предпросмотра.'); body.append(note);
-    } else {
-      const note = document.createElement('p'); note.textContent = tr('Этот документ можно открыть в системном приложении.'); body.append(note);
     }
-  } catch (error) { if (current()) body.textContent = errorText(error); }
+  } catch (error) { if (current()) body.textContent = errorText(error); return; }
   if (current()) {
     const open = document.createElement('button'); open.type = 'button'; open.className = 'secondary'; open.textContent = tr('Открыть в системном приложении');
     open.addEventListener('click', async () => {

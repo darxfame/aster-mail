@@ -3,7 +3,34 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { AttachmentFiles, safeName } = require('../desktop/attachment-files.cjs');
+const { AttachmentFiles, openAttachmentPath, safeName } = require('../desktop/attachment-files.cjs');
+
+test('system opening uses the associated app or asks macOS for an app and rechecks the session', async () => {
+  const file = path.resolve('fictional & notes.docx'), parent = {}, selected = '/Applications/Office & Notes.app';
+  const opens = []; let associated = true, retired = false, canceled = false;
+  const options = {
+    platform: 'darwin', parent,
+    app: { getApplicationNameForProtocol(url) { assert.equal(require('node:url').fileURLToPath(url), file); return associated ? 'Office' : ''; } },
+    shell: { openPath(value) { opens.push(['default', value]); return ''; } },
+    dialog: { async showOpenDialog(owner, { filters }) {
+      assert.equal(owner, parent); assert.deepEqual(filters[0].extensions, ['app']);
+      return { canceled, filePaths: [selected] };
+    } },
+    assertActive() { if (retired) throw new Error('Retired'); },
+    openApplication: async (command, args) => opens.push([command, ...args]),
+  };
+  assert.equal(await openAttachmentPath(file, options), '');
+  associated = false;
+  assert.equal(await openAttachmentPath(file, options), '');
+  canceled = true;
+  assert.equal(await openAttachmentPath(file, options), false);
+  const choose = options.dialog.showOpenDialog;
+  options.dialog.showOpenDialog = async (...args) => { retired = true; return choose(...args); };
+  await assert.rejects(openAttachmentPath(file, options), /Retired/);
+  retired = false;
+  assert.equal(await openAttachmentPath(file, { ...options, platform: 'win32' }), '');
+  assert.deepEqual(opens, [['default', file], ['/usr/bin/open', '-a', selected, file], ['default', file]]);
+});
 
 test('explicit opens use unique private files, preserve extensions and clear copies on logout', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aster-attachment-test-'));
@@ -28,6 +55,9 @@ test('unsupported types, expired accounts and open failures never leave usable c
   await assert.rejects(fs.stat(files.directory), { code: 'ENOENT' });
   await assert.rejects(files.open({ name: 'report.pdf', load: async () => Buffer.from('test'), assertActive() {} }), /Не удалось открыть/);
   assert.deepEqual(await fs.readdir(files.directory), []);
+  const canceled = new AttachmentFiles(files.directory, async () => false);
+  assert.equal(await canceled.open({ name: 'report.docx', load: async () => Buffer.from('test'), assertActive() {} }), false);
+  assert.deepEqual(await fs.readdir(files.directory), []);
 });
 
 test('logout overtaking a read prevents writing and opening a late attachment', async t => {
@@ -51,7 +81,7 @@ test('opening through IPC uses current message metadata and rejects an unrelated
     async attachment(id) { assert.equal(id, 'file'); return Buffer.from('fictional'); },
   };
   let opens = 0;
-  const context = vm.createContext({ tr: value => value, operation: 'openAttachment', activeClient, client: activeClient,
+  const context = vm.createContext({ tr: value => value, operation: 'openAttachment', activeClient, client: activeClient, window: {},
     data: { id: 'file', name: 'untrusted.exe', ref: { id: 'mail' } },
     attachmentFiles: { async open({ name, load, assertActive }) { opens++; assert.equal(name, 'server-name.pdf'); assertActive(); await load(); return true; } },
   });

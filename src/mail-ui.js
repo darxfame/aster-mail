@@ -78,7 +78,7 @@ async function previewMailAttachment(button) {
   const scrollTop = scroll.scrollTop;
   const panel = document.createElement('section'); panel.className = 'reader-attachment-preview';
   panel.setAttribute('aria-label', `${tr('Предпросмотр вложения:')} ${file.name}`);
-  panel.innerHTML = `<header><button type="button" class="secondary" data-close-mail-preview>${tr('К письму')}</button><strong>${esc(file.name)}</strong><button type="button" class="secondary" data-open-file>${tr('Открыть в системном приложении')}</button></header><div class="reader-attachment-body" role="status">${tr('Загружаем предпросмотр…')}</div>`;
+  panel.innerHTML = `<header><button type="button" class="secondary" data-close-mail-preview>${tr('К письму')}</button><strong>${esc(file.name)}</strong><button type="button" class="secondary" data-open-file hidden>${tr('Открыть в системном приложении')}</button></header><div class="reader-attachment-body" role="status">${tr('Загружаем предпросмотр…')}</div>`;
   const body = panel.querySelector('.reader-attachment-body'), find = reader.querySelector('.mail-find'), findButton = reader.querySelector('[data-mail-find]');
   const findHidden = find?.hidden;
   scroll.hidden = true; if (find) find.hidden = true; if (findButton) findButton.disabled = true;
@@ -109,8 +109,14 @@ async function previewMailAttachment(button) {
   try {
     const result = state.demo ? file.type?.startsWith('image/') ? { kind: 'image', dataURL: file.previewUrl || '../assets/icon.png' }
       : /\.(txt|log|md|csv|json)$/i.test(file.name) ? { kind: 'text', text: file.previewText || tr('Это демонстрационное вложение Aster Mail. Реальные файлы загружаются из Exchange.') } : { kind: 'external' }
-      : await api('composeAttachment', { action: 'preview', source: ref(message), id: file.id });
+      : await api('composeAttachment', { action: 'open-or-preview', source: ref(message), id: file.id });
     if (!current()) return;
+    if (result.kind === 'external') {
+      close();
+      if (state.demo) toast(tr('Демо: открытие вымышленных вложений недоступно'));
+      return;
+    }
+    open.hidden = false;
     body.replaceChildren();
     body.removeAttribute('role');
     if (result.kind === 'image') {
@@ -118,7 +124,7 @@ async function previewMailAttachment(button) {
     } else if (result.kind === 'text') {
       const pre = document.createElement('pre'); pre.textContent = result.text; body.append(pre);
       if (result.truncated) { const note = document.createElement('p'); note.textContent = tr('Показаны первые 100 КБ файла.'); body.append(note); }
-    } else body.textContent = tr(result.kind === 'pdf' ? 'PDF открыт в отдельном окне предпросмотра.' : 'Этот документ можно открыть в системном приложении.');
+    } else if (result.kind === 'pdf') body.textContent = tr('PDF открыт в отдельном окне предпросмотра.');
   } catch (error) { if (current()) body.textContent = errorText(error); }
 }
 function applyReaderDensity() {

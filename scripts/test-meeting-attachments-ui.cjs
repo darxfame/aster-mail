@@ -35,8 +35,12 @@ app.whenReady().then(async () => {
     assert.equal(await js(`document.querySelector('#attachment-preview img').alt`), 'picture.png');
     await js('closeAttachmentPreview()');
     await preview('office');
-    assert.match(await js(`document.querySelector('.attachment-preview-body').textContent`), /системном приложении/);
-    await js(`closeAttachmentPreview();window.fixtureMeeting=activeMeeting;state.demo=false;state.account={sessionId:'fictional'};window.aster={};window.requests=[];window.originalApi=api;api=async(operation,data)=>{requests.push({operation,data});if(data.action==='preview')return new Promise(resolve=>window.finishPreview=resolve);return true};void 0`);
+    assert.equal(await js(`Boolean(document.querySelector('#attachment-preview'))`), false, 'Office files skip the placeholder preview');
+    await js(`closeAttachmentPreview();window.fixtureMeeting=activeMeeting;state.demo=false;state.account={sessionId:'fictional'};window.aster={};window.requests=[];window.originalApi=api;api=async(operation,data)=>{requests.push({operation,data});if(data.action==='open-or-preview')return new Promise(resolve=>window.finishPreview=resolve);return true};void 0`);
+    await js(`window.pendingPreview=handleMeetingAction(document.querySelector('[data-action=meeting-preview-attachment][data-id=office]'));void 0`);
+    await js(`finishPreview({kind:'external'});pendingPreview`);
+    assert.deepEqual(await js('requests.splice(0).map(request => request.data.action)'), ['open-or-preview', 'close']);
+    assert.equal(await js(`!document.querySelector('#attachment-preview') && document.querySelector('#modal').open`), true);
     await js(`window.pendingPreview=handleMeetingAction(document.querySelector('[data-action=meeting-preview-attachment][data-id=agenda]'));void 0`);
     assert.equal(await js(`requests[0].data.source.kind`), 'event');
     assert.equal(await js(`requests[0].data.source.id===activeMeeting.id`), true);
@@ -56,6 +60,6 @@ app.whenReady().then(async () => {
     await js(`window.aster=null;state.demo=true;state.account=null;api=originalApi;compose('new')`);
     await js(`previewComposeAttachment(new File(['composer text'],'draft.txt',{type:'text/plain'}),null)`);
     assert.equal(await js(`document.querySelector('#attachment-preview pre').textContent`), 'composer text');
-    console.log('PASS: meeting text/image/Office preview, save, safe text, close/navigation races, and existing composer preview.');
+    console.log('PASS: meeting text/image previews, direct Office handoff, save, safe text, close/navigation races, and existing composer preview.');
   } finally { window?.destroy(); await fs.rm(profile, { recursive: true, force: true, maxRetries: 3 }); }
 }).then(() => app.exit(0), error => { console.error(error); app.exit(1); });
