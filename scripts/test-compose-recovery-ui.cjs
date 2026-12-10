@@ -109,8 +109,8 @@ app.whenReady().then(async () => {
     assert.deepEqual(writes, ['CreateItem', 'CreateAttachment', 'SendItem']);
     assert.equal(await child('composeRecovery.check.hidden'), false);
     await child('checkComposeOutcome(composeRecovery)');
-    assert.match(await child('composeRecovery.result.textContent'), /похожие письма/);
-    assert.match(await child('composeRecovery.result.textContent'), /серверный черновик/);
+    assert.equal(await child(`composeRecovery.result.textContent.includes(tr('В «Отправленных» есть похожие письма. Исход не подтверждён.'))`), true);
+    assert.equal(await child(`composeRecovery.result.textContent.includes(tr('Исходный серверный черновик всё ещё в «Черновиках».'))`), true);
     assert.ok(reads.includes('sentitems') && reads.includes('drafts'));
     assert.deepEqual(writes, ['CreateItem', 'CreateAttachment', 'SendItem']);
     await child('sendCompose(true)');

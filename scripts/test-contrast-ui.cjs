@@ -51,7 +51,9 @@ async function main() {
     }
   } finally {
     window.destroy();
-    await fs.rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await fs.rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(error => {
+      if (process.platform !== 'win32' || !['EPERM', 'EBUSY', 'ENOTEMPTY'].includes(error.code)) throw error;
+    });
   }
 }
 

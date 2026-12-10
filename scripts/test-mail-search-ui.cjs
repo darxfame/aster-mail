@@ -21,7 +21,7 @@ app.whenReady().then(async () => {
     const js = code => window.webContents.executeJavaScript(code).catch(error => { console.error('Failed renderer step:', code); throw error; });
     await window.loadFile(path.join(root, 'src/index.html'));
     await waitFor('Boolean(document.querySelector("[data-action=demo]"))');
-    await js('document.querySelector("[data-action=demo]").click()');
+    await js('applyLanguage("ru"); document.querySelector("[data-action=demo]").click()');
     await waitFor('state.demo && state.messages.length>0');
     assert.notEqual(await js('getComputedStyle(document.querySelector("[data-action=search-filters]")).display'), 'none');
     assert.equal(await js('getComputedStyle(document.querySelector("#mail-search-controls")).display'), 'none');
@@ -140,5 +140,10 @@ app.whenReady().then(async () => {
     await waitFor('Boolean(document.querySelector("#new-view"))');
     assert.equal(await js('document.querySelector("#new-view").textContent'), 'Keep this view');
     console.log('PASS: mail filter UI, UTC date validation, scoped demo, clearing, current-folder defaults, preserved filters/Enter, quick sender search, global search, stale results and 100%/200% layout.');
-  } finally { window?.destroy(); await fs.rm(profile, { recursive: true, force: true }); }
+  } finally {
+    window?.destroy();
+    await fs.rm(profile, { recursive: true, force: true, maxRetries: 3 }).catch(error => {
+      if (process.platform !== 'win32' || !['EPERM', 'EBUSY', 'ENOTEMPTY'].includes(error.code)) throw error;
+    });
+  }
 }).then(() => app.exit(0), error => { console.error(error); app.exit(1); });
