@@ -1,6 +1,7 @@
 const tr = require('../src/i18n.js').text;
 const P = require('./protocol.cjs');
 const calendarEvents = require('./calendar-events.cjs');
+const owaCalendar = require('./owa-calendar.cjs');
 const availability = require('./availability.cjs');
 
 function attributes(tag) {
@@ -85,10 +86,10 @@ class OWAClient {
       else if (error.connectionError) this.onConnectionState?.('reconnecting');
       throw error;
     }
-    finally { if (['CreateItem', 'SendItem', 'UpdateItem', 'MoveItem', 'DeleteItem'].includes(action)) this.mailCache.clear({ preserveImages: true }); }
+    finally { if (['CreateItem', 'CreateCalendarEvent', 'CreateAttachment', 'SendItem', 'UpdateItem', 'UpdateCalendarEvent', 'MoveItem', 'DeleteItem'].includes(action)) this.mailCache.clear({ preserveImages: true }); }
   }
   async requestJSON(action, payload, { retry = true, headerBody = false, followRedirects = true, actionName = action } = {}) {
-    if (['CreateItem', 'UpdateItem', 'MoveItem', 'DeleteItem', 'SendItem'].includes(action)) retry = false;
+    if (['CreateItem', 'CreateCalendarEvent', 'CreateAttachment', 'UpdateItem', 'UpdateCalendarEvent', 'MoveItem', 'DeleteItem', 'SendItem'].includes(action)) retry = false;
     if (!this.canary) await this.authenticate();
     const body = JSON.stringify(payload);
     const response = await this.transport(`${this.origin}/owa/service.svc?action=${action}&EP=1&ID=-100&AC=1`, {
@@ -214,6 +215,14 @@ class OWAClient {
   }
   async meetingProposal({ id }) {
     const fields = ['AssociatedCalendarItemId', 'ProposedStart', 'ProposedEnd', 'IsOutOfDate'];
+    if (this.owaOnly) {
+      const response = await this.call('GetItem', P.request('GetItem', {
+        ItemShape: P.typed('ItemResponseShape', { BaseShape: 'AllProperties', AdditionalProperties: fields.map(P.property) }),
+        ItemIds: [P.item({ id })],
+      }));
+      const reply = P.walk(response, item => item.ItemId?.Id === id)[0];
+      return reply ? P.meetingTimeProposal(reply) : null;
+    }
     const properties = fields.map(field => `<t:FieldURI FieldURI="meeting:${field}"/>`).join('');
     const response = await this.ews('GetItem', P.soap(`<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:AdditionalProperties>${properties}</t:AdditionalProperties></m:ItemShape><m:ItemIds><t:ItemId Id="${P.escapeXML(id)}"/></m:ItemIds></m:GetItem>`));
     const reply = P.walk(response, item => item.MeetingResponse?.ItemId?.['@_Id'] === id)[0]?.MeetingResponse;
@@ -262,8 +271,7 @@ class OWAClient {
     return true;
   }
   async outgoing(data, save) {
-    if (this.owaOnly) {
-      if (data.meeting) throw new Error(tr('Ответы и пересылка приглашений требуют EWS. Продолжите в браузерном OWA.'));
+    if (this.owaOnly && !data.meeting) {
       await require('./owa-outgoing.cjs').create(this, data, save);
       return true;
     }
@@ -290,6 +298,7 @@ class OWAClient {
       const current = await this.eventDetails({ ...meeting.reference, scope: meeting.scope });
       calendarEvents.assertCanMessage(current, data.kind);
       if (!meeting.expectedChangeKey || current.changeKey !== meeting.expectedChangeKey) throw new Error(tr('Встреча изменилась на сервере. Откройте карточку заново перед отправкой.'));
+      if (this.owaOnly) return owaCalendar.message(this, current, data, { save, automaticRecipients });
       data = { ...data, reference: { id: current.id, changeKey: current.changeKey } };
     } else if (data.reference && ['reply', 'reply-all', 'forward'].includes(data.kind)) {
       const current = await this.message({ ...data.reference, refresh: true });
@@ -387,12 +396,16 @@ class OWAClient {
     if (!Object.hasOwn(json.Body, 'SearchResults')) throw new Error(tr('OWA ExecuteSearch: неподдерживаемый формат результатов'));
     return { items: (json.Body.SearchResults?.Items || []).filter(o => o.ItemId?.Id).map(P.message), more: Boolean(json.Body.SearchResults?.MoreResultsAvailable) };
   }
-  async calendar({ start, end }) {
+  async calendarView({ start, end }) {
     const json = await this.call('GetCalendarView', P.request('GetCalendarView', {
       CalendarId: P.target('calendar'), RangeStart: new Date(start).toISOString().slice(0, 19), RangeEnd: new Date(end).toISOString().slice(0, 19),
     }, 'V2017_08_18'), { headerBody: true });
     if (!Array.isArray(json.Body.Items)) throw new Error(tr('OWA GetCalendarView: неподдерживаемый формат календаря'));
-    return json.Body.Items.filter(o => o.ItemId?.Id).map(calendarEvents.normalize);
+    return json.Body;
+  }
+  async calendar(range) {
+    const { Items } = await this.calendarView(range);
+    return Items.filter(o => o.ItemId?.Id).map(calendarEvents.normalize);
   }
 
   async event(ref, { details = false, scope = 'single' } = {}) {
@@ -440,26 +453,44 @@ class OWAClient {
   }
   async eventConflicts(data) {
     const C = require('./meeting-conflicts.cjs');
+    const { analyze } = require('../src/meeting-conflicts.js');
     const meeting = await this.eventDetails(data.ref);
-    const payload = meeting.cancelled ? null : C.query(meeting);
-    const result = payload ? C.normalize(await this.ews('FindItem', payload), meeting) : require('../src/meeting-conflicts.js').analyze(meeting, [], false);
+    let result = analyze(meeting, [], false);
+    if (!meeting.cancelled && this.owaOnly) {
+      const range = C.range(meeting);
+      if (range) {
+        const view = await this.calendarView(range);
+        const entries = view.Items.filter(item => item.ItemId?.Id);
+        const complete = view.IncludesLastItemInRange === true && entries.length === view.Items.length;
+        result = analyze(meeting, entries.map(calendarEvents.normalize), complete);
+      }
+    } else if (!meeting.cancelled) {
+      const payload = C.query(meeting);
+      if (payload) result = C.normalize(await this.ews('FindItem', payload), meeting);
+    }
     return { ...result, id: meeting.id, changeKey: meeting.changeKey, cancelled: meeting.cancelled };
   }
   async updateEvent(data) {
     const current = await this.eventDetails({ ...data.ref, scope: data.scope || 'single' });
     if (!data.expectedChangeKey || current.changeKey !== data.expectedChangeKey) throw new Error(tr('Встреча изменилась на сервере. Откройте карточку заново перед сохранением.'));
+    if (this.owaOnly) return owaCalendar.update(this, current, data.changes, data.sendUpdates);
     await this.ews('UpdateItem', calendarEvents.updateSOAP(current, data.changes, data.sendUpdates));
     return true;
   }
   async removeEvent(data) {
     const current = await this.eventDetails({ ...data.ref, scope: data.scope || 'single' });
     if (!data.expectedChangeKey || current.changeKey !== data.expectedChangeKey) throw new Error(tr('Встреча изменилась на сервере. Откройте карточку заново перед сохранением.'));
+    if (this.owaOnly) return owaCalendar.remove(this, current);
     const request = calendarEvents.removeRequest(current);
     await this.ews(request.action, request.xml);
     return true;
   }
   async eventMessage(data) {
     const current = await this.eventDetails({ ...data.ref, scope: data.scope || 'single' });
+    if (this.owaOnly) {
+      const { kind, body, to } = data;
+      return owaCalendar.message(this, current, { kind, body, to }, { automaticRecipients: kind !== 'forward' });
+    }
     await this.ews('CreateItem', calendarEvents.messageSOAP(current, data));
     return true;
   }
@@ -495,18 +526,23 @@ class OWAClient {
     }, { ttl: 300000 }) : null, this.origin, { inlineOnly: data.inlineOnly === true, allowed });
   }
 
-  async createEvent(data) { await this.ews('CreateItem', P.eventSOAP(data)); return true; }
+  async createEvent(data) {
+    if (this.owaOnly) return owaCalendar.create(this, data);
+    await this.ews('CreateItem', P.eventSOAP(data));
+    return true;
+  }
   async respond(data) {
     if (!['AcceptItem', 'TentativelyAcceptItem', 'DeclineItem'].includes(data.response)) throw new Error('Invalid RSVP');
     if (data.sendResponse !== undefined && (typeof data.sendResponse !== 'boolean' || data.sendResponse === false && data.response !== 'AcceptItem')) throw new Error('Invalid RSVP delivery option');
     const sendResponse = data.sendResponse !== false;
-    const current = data.scope === 'series' ? await this.eventDetails({ ...data.ref, scope: 'series' }) : await this.event(data.ref);
+    const current = this.owaOnly || data.scope === 'series' ? await this.eventDetails({ ...data.ref, scope: data.scope }) : await this.event(data.ref);
     if (current.isOrganizer === true) throw new Error(tr('Организатор не отвечает на собственное приглашение'));
     if (current.cancelled) return { status: 'cancelled' };
     const latest = current.ref;
     const ref = `<t:ReferenceItemId Id="${P.escapeXML(latest.id)}"${latest.changeKey ? ` ChangeKey="${P.escapeXML(latest.changeKey)}"` : ''}/>`;
     try {
-      await this.ews('CreateItem', P.soap(`<m:CreateItem MessageDisposition="${sendResponse ? 'SendAndSaveCopy' : 'SaveOnly'}"><m:Items><t:${data.response}>${ref}</t:${data.response}></m:Items></m:CreateItem>`));
+      if (this.owaOnly) await owaCalendar.respond(this, current, data.response, sendResponse);
+      else await this.ews('CreateItem', P.soap(`<m:CreateItem MessageDisposition="${sendResponse ? 'SendAndSaveCopy' : 'SaveOnly'}"><m:Items><t:${data.response}>${ref}</t:${data.response}></m:Items></m:CreateItem>`));
     } catch (error) {
       // Cancellation can race the read above; do not retry or pretend a response was sent.
       if (['ErrorCalendarIsCancelledForAccept', 'ErrorCalendarIsCancelledForDecline', 'ErrorCalendarIsCancelledForTentative'].includes(error.code)) return { status: 'cancelled' };

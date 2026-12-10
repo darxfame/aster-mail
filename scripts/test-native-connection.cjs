@@ -17,9 +17,11 @@ app.whenReady().then(async () => {
   try {
     let posts = 0;
     let attachmentReads = 0;
+    let ewsRequests = 0;
+    let createdMeeting;
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=', 'base64');
     const inboxRules = [{ Identity: { RawIdentity: 'rule1', DisplayName: 'rule1' }, Name: 'Synthetic rule', Priority: 0, Enabled: true, MarkAsRead: false }];
-    server = http.createServer((request, response) => {
+    server = http.createServer(async (request, response) => {
       let text;
       let status = 200;
       const requestURL = new URL(request.url, 'http://127.0.0.1');
@@ -37,6 +39,7 @@ app.whenReady().then(async () => {
         text = '"canary":"fictional-token"';
       } else if (request.url === '/owa/') text = '<form action="/owa/auth.owa"></form>';
       else if (request.url === '/EWS/Exchange.asmx') {
+        ewsRequests++;
         assert.equal(request.method, 'POST');
         const action = request.headers.soapaction;
         if (action.endsWith('/GetInboxRules"')) {
@@ -73,23 +76,63 @@ app.whenReady().then(async () => {
         } else if (action === 'GetMailboxMessageConfiguration') {
           assert.equal(request.headers['x-owa-urlpostdata'], '%7B%7D');
           text = JSON.stringify({ SignatureText: 'Synthetic signature', AutoAddSignature: true });
+        } else if (action === 'CreateCalendarEvent' || action === 'UpdateCalendarEvent') {
+          let data = '';
+          for await (const chunk of request) data += chunk;
+          const payload = JSON.parse(data), { Body } = payload;
+          assert.equal(payload.Header.TimeZoneContext.TimeZoneDefinition.Id, 'UTC');
+          if (action === 'CreateCalendarEvent') {
+            assert.equal(payload.__type, 'CreateItemJsonRequest:#Exchange');
+            assert.equal(Body.SendMeetingInvitations, 'SendToNone');
+            assert.equal(Body.SavedItemFolderId.BaseFolderId.Id, 'calendar');
+            const [item] = Body.Items;
+            assert.equal(item.StartTimeZoneId, 'UTC');
+            assert.equal(item.EndTimeZoneId, 'UTC');
+            assert.equal(item.RequiredAttendees, undefined);
+            createdMeeting = { ...item, Start: item.Start + 'Z', End: item.End + 'Z',
+              ItemId: { Id: 'created-meeting', ChangeKey: 'created-key' }, MyResponseType: 'Organizer' };
+          } else {
+            assert.equal(payload.__type, 'UpdateCalendarEventJsonRequest:#Exchange');
+            assert.equal(Body.ConflictResolution, 'NeverOverwrite');
+            assert.deepEqual(Body.EventId, Body.ItemChange.ItemId);
+            const { Id, ChangeKey } = Body.EventId;
+            if (Id === 'created-meeting') {
+              assert.equal(ChangeKey, createdMeeting.ItemId.ChangeKey);
+              const updates = new Map(Body.ItemChange.Updates.map(field => [field.Path.FieldURI, field.Item]));
+              createdMeeting.Start = updates.get('Start').Start + 'Z';
+              createdMeeting.End = updates.get('End').End + 'Z';
+              createdMeeting.ItemId.ChangeKey = 'moved-key';
+            } else {
+              assert.equal(Id, 'fictional-series');
+              assert.equal(ChangeKey, 'fresh');
+              assert.equal(Body.SendCalendarInvitationsOrCancellations, 'SendToNone');
+              assert.equal(Body.ItemChange.Updates[0].Item.ReminderMinutesBeforeStart, 10);
+            }
+          }
+          text = JSON.stringify({ Body: { ResponseMessages: { Items: [{ ResponseCode: 'NoError' }] } } });
+        } else if (action === 'GetCalendarView') {
+          text = JSON.stringify({ Body: { Items: [] } });
         } else if (action === 'GetCalendarEvent') {
           assert.equal(request.headers['x-owa-actionname'], 'GetCalendarEventAction');
           const { Header, Body } = JSON.parse(decodeURIComponent(request.headers['x-owa-urlpostdata']));
           assert.equal(Header.RequestServerVersion, 'V2_75');
           assert.equal(Header.TimeZoneContext.TimeZoneDefinition.Id, 'UTC');
           const series = Body.EventIds[0].__type === 'RecurringMasterItemId:#Exchange';
-          assert.equal(series ? Body.EventIds[0].OccurrenceId : Body.EventIds[0].Id, 'fictional-meeting');
           assert.equal(Body.ItemShape.BodyType, 'HTML');
-          text = JSON.stringify({ Body: { Items: [{
-            ItemId: { Id: series ? 'fictional-series' : 'fictional-meeting', ChangeKey: 'fresh' }, Subject: 'Fictional meeting',
-            CalendarItemType: series ? 'RecurringMaster' : 'Occurrence',
-            Start: '2026-10-29T10:00:00Z', End: '2026-10-29T11:00:00Z', MyResponseType: 'Tentative',
-            Body: { BodyType: 'HTML', Value: '<p>Agenda</p><img src="cid:picture">' },
-            Organizer: { Mailbox: { EmailAddress: 'organizer@example.test' } },
-            RequiredAttendees: [{ Mailbox: { EmailAddress: 'guest@example.test' } }],
-            Attachments: [{ AttachmentId: { Id: 'picture+/' }, ContentId: 'picture', Size: png.length, ContentType: 'image/png' }],
-          }] } });
+          if (!series && Body.EventIds[0].Id === 'created-meeting') {
+            text = JSON.stringify({ Body: { Items: [createdMeeting] } });
+          } else {
+            assert.equal(series ? Body.EventIds[0].OccurrenceId : Body.EventIds[0].Id, 'fictional-meeting');
+            text = JSON.stringify({ Body: { Items: [{
+              ItemId: { Id: series ? 'fictional-series' : 'fictional-meeting', ChangeKey: 'fresh' }, Subject: 'Fictional meeting',
+              CalendarItemType: series ? 'RecurringMaster' : 'Occurrence',
+              Start: '2026-10-29T10:00:00Z', End: '2026-10-29T11:00:00Z', MyResponseType: 'Tentative',
+              Body: { BodyType: 'HTML', Value: '<p>Agenda</p><img src="cid:picture">' },
+              Organizer: { Mailbox: { EmailAddress: 'organizer@example.test' } },
+              RequiredAttendees: [{ Mailbox: { EmailAddress: 'guest@example.test' } }],
+              Attachments: [{ AttachmentId: { Id: 'picture+/' }, ContentId: 'picture', Size: png.length, ContentType: 'image/png' }],
+            }] } });
+          }
         } else if (action === 'GetItem') {
           text = JSON.stringify({ Body: { Items: [{ ItemId: { Id: 'mail', ChangeKey: 'key' }, Subject: 'Fictional picture',
             Body: { BodyType: 'HTML', Value: '<img src="cid:picture"><img src="/owa/service.svc/s/GetFileAttachment?id=picture%2B%2F&amp;X-OWA-CANARY=stale">' },
@@ -140,6 +183,7 @@ app.whenReady().then(async () => {
     });
     assert.ok(disconnected.checks.slice(1).every(check => check.result === 'skipped' && !check.requests.length));
     console.log('PASS: native OWA/EWS diagnostics with a 404 and no raw data in the report');
+    const ewsBeforeOwa = ewsRequests;
     const owa = new OWAClient({ server: origin, username: 'fictional', password: 'fictional', useEws: false }, transport, async () => null);
     await owa.authenticate();
     const rules = await owa.mailRules();
@@ -162,11 +206,27 @@ app.whenReady().then(async () => {
     assert.equal(event.response, 'Tentative');
     assert.equal(event.attendees[0].email, 'guest@example.test');
     assert.equal((await owa.eventDetails({ ...event.ref, scope: 'series' })).id, 'fictional-series');
+    assert.equal(await owa.updateEvent({ ref: event.ref, scope: 'series', expectedChangeKey: 'fresh',
+      changes: { reminder: 10 } }), true);
+    assert.equal(await owa.createEvent({ title: 'Calendar transport fixture',
+      start: '2026-10-29T13:00:00+03:00', end: '2026-10-29T14:00:00+03:00' }), true);
+    const created = await owa.eventDetails({ id: 'created-meeting' });
+    assert.equal(created.title, 'Calendar transport fixture');
+    assert.equal(Date.parse(created.start), Date.parse('2026-10-29T10:00:00Z'));
+    assert.equal(await owa.updateEvent({ ref: created.ref, expectedChangeKey: created.ref.changeKey,
+      changes: { start: '2026-10-30T16:30:00+03:00', end: '2026-10-30T17:30:00+03:00' } }), true);
+    const moved = await owa.eventDetails({ id: 'created-meeting' });
+    assert.equal(moved.ref.changeKey, 'moved-key');
+    assert.equal(Date.parse(moved.start), Date.parse('2026-10-30T13:30:00Z'));
+    assert.equal(Date.parse(moved.end) - Date.parse(moved.start), 60 * 60 * 1000);
+    const conflicts = await owa.eventConflicts({ ref: event.ref });
+    assert.equal(conflicts.kind, 'unknown', 'A calendar view without completeness metadata cannot confirm a free slot');
     assert.equal((await owa.eventImage({ id: 'picture+/', ref: event.ref })).dataURL, images.images['cid:picture']);
     assert.equal((await owa.contentImages({ kind: 'event', ref: event.ref })).images['cid:picture'], images.images['cid:picture']);
     await assert.rejects(owa.ews('GetInboxRules', ''), /EWS/);
+    assert.equal(ewsRequests, ewsBeforeOwa);
     assert.equal(posts, 3);
-    console.log('PASS: native OWA-only mail, rules, signature, meeting details, recurrence and images');
+    console.log('PASS: native OWA-only mail, rules, signature, meeting creation and rescheduling, recurrence, reminders, conflicts and images');
     await accountSession.closeAllConnections();
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }

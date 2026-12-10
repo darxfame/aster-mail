@@ -37,7 +37,7 @@ function itemXML(ref, scope = 'single') {
 function getSOAP(ref, scope) {
   return P.soap(`<m:GetItem><m:ItemShape><t:BaseShape>AllProperties</t:BaseShape><t:BodyType>HTML</t:BodyType></m:ItemShape><m:ItemIds>${itemXML(ref, scope)}</m:ItemIds></m:GetItem>`);
 }
-function updateSOAP(current, changes, sendUpdates = 'all') {
+function updateFields(current, changes, sendUpdates = 'all') {
   if (!changes || typeof changes !== 'object' || Array.isArray(changes)) throw new Error(tr('Нет изменений'));
   if (!['all', 'changed'].includes(sendUpdates)) throw new Error(tr('Некорректный режим отправки обновлений'));
   const fields = [], allowed = ['title', 'body', 'start', 'end', 'location', 'attendees', 'optionalAttendees', 'allDay', 'reminder', 'reminderSet', 'showAs', 'sensitivity'];
@@ -45,11 +45,10 @@ function updateSOAP(current, changes, sendUpdates = 'all') {
   if (current.cancelled || current.canModify === false) throw new Error(tr('Встреча отменена или недоступна для редактирования'));
   if (current.isOrganizer !== true && Object.keys(changes).some(key => !['reminder', 'reminderSet'].includes(key))) throw new Error(tr('Только организатор может изменять свойства встречи. Участнику доступно только напоминание.'));
   if (sendUpdates === 'changed' && Object.keys(changes).some(key => !['attendees', 'optionalAttendees', 'reminder', 'reminderSet', 'showAs', 'sensitivity'].includes(key))) throw new Error(tr('Изменения времени, места, темы или описания нужно отправить всем участникам.'));
-  const set = (field, value, element = field.split(':')[1]) => fields.push(`<t:SetItemField><t:FieldURI FieldURI="${field}"/><t:CalendarItem><t:${element}>${value}</t:${element}></t:CalendarItem></t:SetItemField>`);
+  const set = (field, value) => fields.push({ field, value });
   for (const key of ['title', 'body', 'location']) if (Object.hasOwn(changes, key)) {
     if (typeof changes[key] !== 'string' || changes[key].length > (key === 'body' ? 1000000 : 2000) || (key === 'title' && !changes[key].trim())) throw new Error(tr('Проверьте название и описание встречи'));
-    if (key === 'body') fields.push(`<t:SetItemField><t:FieldURI FieldURI="item:Body"/><t:CalendarItem><t:Body BodyType="Text">${P.escapeXML(changes.body)}</t:Body></t:CalendarItem></t:SetItemField>`);
-    else set(key === 'title' ? 'item:Subject' : 'calendar:Location', P.escapeXML(changes[key]));
+    set({ title: 'item:Subject', body: 'item:Body', location: 'calendar:Location' }[key], changes[key]);
   }
   if (Object.hasOwn(changes, 'start') || Object.hasOwn(changes, 'end')) {
     const start = new Date(changes.start ?? current.start), end = new Date(changes.end ?? current.end);
@@ -60,16 +59,28 @@ function updateSOAP(current, changes, sendUpdates = 'all') {
     const role = key === 'attendees' ? 'required' : 'optional';
     if (current.attendees?.some(a => a.role === role && !a.email)) throw new Error(tr('У части участников нет SMTP-адреса. Измените список участников в OWA.'));
     const emails = P.emails(changes[key]);
-    if (emails.length) set(`calendar:${field}`, emails.map(email => `<t:Attendee><t:Mailbox><t:EmailAddress>${P.escapeXML(email)}</t:EmailAddress></t:Mailbox></t:Attendee>`).join(''));
-    else fields.push(`<t:DeleteItemField><t:FieldURI FieldURI="calendar:${field}"/></t:DeleteItemField>`);
+    set(`calendar:${field}`, emails.length ? emails : null);
   }
-  for (const [key, field] of [['allDay', 'calendar:IsAllDayEvent'], ['reminderSet', 'item:ReminderIsSet']]) if (Object.hasOwn(changes, key)) { if (typeof changes[key] !== 'boolean') throw new Error(tr('Некорректный флаг встречи')); set(field, String(changes[key])); }
+  for (const [key, field] of [['allDay', 'calendar:IsAllDayEvent'], ['reminderSet', 'item:ReminderIsSet']]) if (Object.hasOwn(changes, key)) { if (typeof changes[key] !== 'boolean') throw new Error(tr('Некорректный флаг встречи')); set(field, changes[key]); }
   if (Object.hasOwn(changes, 'reminder')) { if (!Number.isInteger(changes.reminder) || changes.reminder < 0 || changes.reminder > 40320) throw new Error(tr('Некорректное напоминание')); set('item:ReminderMinutesBeforeStart', changes.reminder); }
   for (const [key, field, values] of [['showAs', 'calendar:LegacyFreeBusyStatus', ['Free', 'Tentative', 'Busy', 'OOF', 'WorkingElsewhere']], ['sensitivity', 'item:Sensitivity', ['Normal', 'Personal', 'Private', 'Confidential']]]) if (Object.hasOwn(changes, key)) { if (!values.includes(changes[key])) throw new Error(tr('Некорректное свойство встречи')); set(field, changes[key]); }
   if (!fields.length) throw new Error(tr('Нет изменений для сохранения'));
   const notify = current.isOrganizer === true && Object.keys(changes).some(key => !['reminder', 'reminderSet', 'showAs', 'sensitivity'].includes(key));
   const recipients = notify ? sendUpdates === 'changed' ? 'SendToChangedAndSaveCopy' : 'SendToAllAndSaveCopy' : 'SendToNone';
-  return P.soap(`<m:UpdateItem ConflictResolution="NeverOverwrite" SendMeetingInvitationsOrCancellations="${recipients}"><m:ItemChanges><t:ItemChange><t:ItemId Id="${P.escapeXML(current.id)}" ChangeKey="${P.escapeXML(current.changeKey)}"/><t:Updates>${fields.join('')}</t:Updates></t:ItemChange></m:ItemChanges></m:UpdateItem>`);
+  return { fields, recipients };
+}
+function updateSOAP(current, changes, sendUpdates) {
+  const { fields, recipients } = updateFields(current, changes, sendUpdates);
+  const updates = fields.map(({ field, value }) => {
+    const path = `<t:FieldURI FieldURI="${field}"/>`;
+    if (value === null) return `<t:DeleteItemField>${path}</t:DeleteItemField>`;
+    const name = field.split(':')[1];
+    const contents = Array.isArray(value)
+      ? value.map(email => `<t:Attendee><t:Mailbox><t:EmailAddress>${P.escapeXML(email)}</t:EmailAddress></t:Mailbox></t:Attendee>`).join('')
+      : P.escapeXML(value);
+    return `<t:SetItemField>${path}<t:CalendarItem><t:${name}${name === 'Body' ? ' BodyType="Text"' : ''}>${contents}</t:${name}></t:CalendarItem></t:SetItemField>`;
+  });
+  return P.soap(`<m:UpdateItem ConflictResolution="NeverOverwrite" SendMeetingInvitationsOrCancellations="${recipients}"><m:ItemChanges><t:ItemChange><t:ItemId Id="${P.escapeXML(current.id)}" ChangeKey="${P.escapeXML(current.changeKey)}"/><t:Updates>${updates.join('')}</t:Updates></t:ItemChange></m:ItemChanges></m:UpdateItem>`);
 }
 function assertCanMessage(current, kind) {
   if (!['reply', 'reply-all', 'forward'].includes(kind) || current.cancelled) throw new Error(tr('Некорректное действие или встреча отменена'));
@@ -85,15 +96,20 @@ function messageSOAP(current, data) {
   return P.soap(`<m:CreateItem MessageDisposition="SendAndSaveCopy"><m:Items><t:${type}>${emails.length ? `<t:ToRecipients>${emails.map(email => `<t:Mailbox><t:EmailAddress>${P.escapeXML(email)}</t:EmailAddress></t:Mailbox>`).join('')}</t:ToRecipients>` : ''}<t:ReferenceItemId Id="${P.escapeXML(current.id)}" ChangeKey="${P.escapeXML(current.changeKey)}"/><t:NewBodyContent BodyType="Text">${P.escapeXML(data.body)}</t:NewBodyContent></t:${type}></m:Items></m:CreateItem>`);
 }
 function imageData(attachment) { return require('./raster-images.cjs').inspect(attachment).dataURL; }
-function removeRequest(current) {
+function removalCancels(current) {
   if (current.canDelete === false) throw new Error(tr('Нет прав на удаление встречи'));
   if (typeof current.isOrganizer !== 'boolean') throw new Error(tr('Не удалось определить организатора встречи. Откройте карточку заново.'));
+  const cancels = current.isOrganizer && !current.cancelled && (current.isMeeting === true || current.attendees?.length > 0);
+  if (cancels && current.canModify === false) throw new Error(tr('Нет прав на отмену встречи'));
+  return cancels;
+}
+function removeRequest(current) {
+  const cancels = removalCancels(current);
   const reference = `Id="${P.escapeXML(current.id)}" ChangeKey="${P.escapeXML(current.changeKey)}"`;
-  if (current.isOrganizer && !current.cancelled && (current.isMeeting === true || current.attendees?.length)) {
-    if (current.canModify === false) throw new Error(tr('Нет прав на отмену встречи'));
+  if (cancels) {
     return { action: 'CreateItem', xml: P.soap(`<m:CreateItem MessageDisposition="SendAndSaveCopy"><m:Items><t:CancelCalendarItem><t:ReferenceItemId ${reference}/></t:CancelCalendarItem></m:Items></m:CreateItem>`) };
   }
   return { action: 'DeleteItem', xml: P.soap(`<m:DeleteItem DeleteType="MoveToDeletedItems" SendMeetingCancellations="SendToNone" SuppressReadReceipts="true"><m:ItemIds><t:ItemId ${reference}/></m:ItemIds></m:DeleteItem>`) };
 }
 
-module.exports = { normalize, itemXML, getSOAP, updateSOAP, assertCanMessage, messageSOAP, imageData, removeRequest };
+module.exports = { normalize, itemXML, getSOAP, updateFields, updateSOAP, assertCanMessage, messageSOAP, imageData, removalCancels, removeRequest };

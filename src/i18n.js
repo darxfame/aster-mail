@@ -688,6 +688,7 @@
     "Не удалось получить доступ к локальному файлу. Проверьте права и доступность папки.": "Could not access the local file. Check the folder permissions and availability.",
     "Не удалось выполнить действие: сервер вернул ошибку.": "Could not complete the action: the server returned an error.",
     "Результат операции может быть неизвестен. Проверьте OWA перед повтором.": "The outcome may be unknown. Check OWA before trying again.",
+    "Результат операции может быть неизвестен. Проверьте OWA перед повтором. Операция не повторялась.": "The outcome may be unknown. Check Outlook on the web before trying again. The operation was not retried.",
     "Технические сведения:": "Technical details:",
     "Debug errors · технические сведения об ошибках": "Debug errors · technical error details",
     "По умолчанию показываются понятные сообщения. Этот флаг добавляет технические коды ошибок; содержимое писем и пароли не выводятся.": "Plain-language messages are shown by default. This option adds technical error codes; message contents and passwords are never displayed.",

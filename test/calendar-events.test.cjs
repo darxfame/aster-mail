@@ -10,6 +10,118 @@ function xmlItem({ key = 'key-1', response = 'Organizer', type = 'Occurrence' } 
 }
 const success = '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><Response><ResponseCode>NoError</ResponseCode></Response></s:Body></s:Envelope>';
 function client(handler) { const calls = []; const value = new OWAClient({ server: 'https://mail.example.com' }, async (url, options) => { calls.push({ url, options }); return handler(options, calls); }, async () => 'canary'); value.canary = 'canary'; return { value, calls }; }
+test('calendar creation and rescheduling use dedicated OWA actions and preserve the UTC instant', async () => {
+  const json = Body => ({ status: 200, text: JSON.stringify({ Body }) });
+  const { value, calls } = client(({ headers }) => headers.Action === 'GetCalendarEvent'
+    ? json({ Items: [{ ItemId: { Id: source.id, ChangeKey: source.changeKey }, Subject: source.title,
+      Start: source.start, End: source.end, MyResponseType: 'Organizer' }] })
+    : json({ ResponseCode: 'NoError' }));
+  value.owaOnly = true;
+  await value.createEvent({ ...source, location: 'Room 1', attendees: 'guest@example.test' });
+  await value.updateEvent({ ref: source, expectedChangeKey: source.changeKey,
+    changes: { start: '2026-10-30T12:30:00+03:00', end: '2026-10-30T13:30:00+03:00', location: 'Room 2' } });
+  assert.deepEqual(calls.map(call => call.options.headers.Action), ['CreateCalendarEvent', 'GetCalendarEvent', 'UpdateCalendarEvent']);
+  const [createRequest, updateRequest] = [calls[0], calls[2]].map(call => JSON.parse(call.options.body));
+  assert.equal(createRequest.__type, 'CreateItemJsonRequest:#Exchange');
+  assert.equal(updateRequest.__type, 'UpdateCalendarEventJsonRequest:#Exchange');
+  const { Body: create } = createRequest, { Body: update } = updateRequest;
+  assert.equal(create.SendMeetingInvitations, 'SendToAllAndSaveCopy');
+  assert.equal(create.Items[0].StartTimeZoneId, 'UTC');
+  assert.equal(create.Items[0].RequiredAttendees[0].__type, 'AttendeeType:#Exchange');
+  assert.equal(create.Items[0].Location.DisplayName, 'Room 1');
+  assert.equal(updateRequest.Header.TimeZoneContext.TimeZoneDefinition.Id, 'UTC');
+  assert.equal(update.ConflictResolution, 'NeverOverwrite');
+  assert.equal(update.EventId.ChangeKey, source.changeKey);
+  assert.deepEqual(update.ItemChange.ItemId, update.EventId);
+  const updates = new Map(update.ItemChange.Updates.map(field => [field.Path.FieldURI, field.Item]));
+  assert.equal(updates.get('Start').Start, '2026-10-30T09:30:00.000');
+  assert.equal(updates.get('End').End, '2026-10-30T10:30:00.000');
+  assert.equal(updates.get('EnhancedLocation').Location.DisplayName, 'Room 2');
+  assert.ok(calls.every(call => call.url.includes('/owa/service.svc')));
+});
+test('OWA calendar writes preserve permissions, recurrence scope and the last attachment ChangeKey', async () => {
+  const json = Body => ({ status: 200, text: JSON.stringify({ Body }) });
+  let organizer = true;
+  const { value, calls } = client(({ headers }) => {
+    if (headers.Action === 'GetCalendarEvent') {
+      const { EventIds } = JSON.parse(decodeURIComponent(headers['X-OWA-UrlPostData'])).Body;
+      const series = EventIds[0].OccurrenceId;
+      return json({ Items: [{ ItemId: { Id: series ? 'master' : source.id, ChangeKey: series ? 'master-key' : source.changeKey },
+        Subject: source.title, Start: source.start, End: source.end, MyResponseType: organizer ? 'Organizer' : 'Tentative',
+        CalendarItemType: series ? 'RecurringMaster' : 'Occurrence', IsMeeting: true }] });
+    }
+    if (headers.Action === 'CreateItem') return json({ ResponseCode: 'NoError', Items: [{ ItemId: { Id: 'draft', ChangeKey: 'draft-key' } }] });
+    if (headers.Action === 'CreateAttachment') return json({ ResponseCode: 'NoError', Attachments: [{ AttachmentId: { Id: 'agenda', RootItemId: 'draft', RootItemChangeKey: 'with-files' } }] });
+    return json({ ResponseCode: 'NoError' });
+  });
+  value.owaOnly = true;
+  const last = () => JSON.parse(calls.at(-1).options.body).Body;
+  await value.removeEvent({ ref: source, scope: 'series', expectedChangeKey: 'master-key' });
+  assert.equal(last().Items[0].__type, 'CancelCalendarItem:#Exchange');
+  assert.equal(last().Items[0].ReferenceItemId.Id, 'master');
+  organizer = false;
+  await assert.rejects(value.updateEvent({ ref: source, expectedChangeKey: 'stale', changes: { reminder: 10 } }), /изменилась/);
+  assert.equal(calls.at(-1).options.headers.Action, 'GetCalendarEvent');
+  await assert.rejects(value.updateEvent({ ref: source, expectedChangeKey: source.changeKey, changes: { title: 'Forbidden' } }), /организатор/);
+  assert.equal(calls.at(-1).options.headers.Action, 'GetCalendarEvent');
+  await value.updateEvent({ ref: source, expectedChangeKey: source.changeKey, changes: { reminder: 10 } });
+  assert.equal(last().SendCalendarInvitationsOrCancellations, 'SendToNone');
+  assert.equal(last().ItemChange.Updates[0].Item.ReminderMinutesBeforeStart, 10);
+  assert.deepEqual(await value.respond({ ref: source, response: 'AcceptItem', sendResponse: false }), { status: 'accepted' });
+  assert.equal(last().MessageDisposition, 'SaveOnly');
+  assert.equal(last().Items[0].__type, 'AcceptItem:#Exchange');
+  await value.removeEvent({ ref: source, expectedChangeKey: source.changeKey });
+  assert.equal(last().DeleteType, 'MoveToDeletedItems');
+  assert.equal(last().SendMeetingCancellations, 'SendToNone');
+  await value.send({ kind: 'reply-all', to: '', body: 'Reply', bodyHtml: '<b>Reply</b>',
+    attachments: [{ name: 'agenda.txt', content: 'SGVsbG8=' }],
+    meeting: { reference: source, scope: 'series', expectedChangeKey: 'master-key', automaticRecipients: true } });
+  const writes = calls.slice(-3).map(call => JSON.parse(call.options.body));
+  assert.deepEqual(writes.map(request => request.__type), ['CreateItemJsonRequest:#Exchange', 'CreateAttachmentJsonRequest:#Exchange', 'SendItemJsonRequest:#Exchange']);
+  const reply = writes[0].Body.Items[0];
+  assert.equal(reply.ReferenceItemId.Id, 'master');
+  assert.equal(reply.NewBodyContent.BodyType, 'HTML');
+  assert.equal(reply.ToRecipients, undefined);
+  assert.equal(writes[1].Body.ParentItemId.ChangeKey, 'draft-key');
+  assert.equal(writes[2].Body.ItemIds[0].ChangeKey, 'with-files');
+  assert.ok(calls.every(call => call.url.includes('/owa/service.svc')));
+});
+test('direct OWA calendar discussion replies leave recipient selection to Exchange', async () => {
+  const { value, calls } = client(({ headers }) => {
+    const Body = headers.Action === 'GetCalendarEvent' ? { Items: [{
+      ItemId: { Id: source.id, ChangeKey: source.changeKey }, Subject: source.title,
+      Start: source.start, End: source.end, MyResponseType: 'Tentative',
+    }] } : { ResponseCode: 'NoError' };
+    return { status: 200, text: JSON.stringify({ Body }) };
+  });
+  value.owaOnly = true;
+  for (const [kind, type] of [['reply', 'ReplyToItem'], ['reply-all', 'ReplyAllToItem'], ['forward', 'ForwardItem']]) {
+    await value.eventMessage({ ref: source, kind, body: 'Fictional reply', to: kind === 'forward' ? 'guest@example.test' : '' });
+    const item = JSON.parse(calls.at(-1).options.body).Body.Items[0];
+    assert.equal(item.__type, `${type}:#Exchange`);
+    assert.equal(item.ReferenceItemId.ChangeKey, source.changeKey);
+    assert.deepEqual(item.ToRecipients?.map(person => person.EmailAddress), kind === 'forward' ? ['guest@example.test'] : undefined);
+  }
+});
+test('uncertain OWA calendar creation and rescheduling never replay the write', async () => {
+  for (const fail of ['transport', 'redirect', 'unconfirmed']) {
+    const { value, calls } = client(({ headers, followRedirects }) => {
+      if (headers.Action === 'GetCalendarEvent') return { status: 200, text: JSON.stringify({ Body: { Items: [{
+        ItemId: { Id: source.id, ChangeKey: source.changeKey }, Subject: source.title,
+        Start: source.start, End: source.end, MyResponseType: 'Organizer',
+      }] } }) };
+      assert.equal(followRedirects, false);
+      if (fail === 'transport') throw Object.assign(new Error('Lost response'), { code: 'ECONNRESET' });
+      if (fail === 'redirect') return { status: 302, text: '' };
+      return { status: 200, text: '{"Body":{}}' };
+    });
+    value.owaOnly = true;
+    await assert.rejects(value.createEvent({ ...source, attendees: '' }), /Операция не повторялась/);
+    await assert.rejects(value.updateEvent({ ref: source, expectedChangeKey: source.changeKey,
+      changes: { start: '2026-10-29T11:00:00Z', end: '2026-10-29T12:00:00Z' } }), /Операция не повторялась/);
+    assert.deepEqual(calls.map(call => call.options.headers.Action), ['CreateCalendarEvent', 'GetCalendarEvent', 'UpdateCalendarEvent']);
+  }
+});
 test('calendar colors follow organizer and response rather than position', () => {
   assert.equal(E.kind({ response: 'Organizer' }), 'organized');
   assert.equal(E.kind({ response: 'Accept' }), 'accepted');

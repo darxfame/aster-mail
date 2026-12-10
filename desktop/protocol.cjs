@@ -164,11 +164,15 @@ function sendSOAP(data, save = false, { automaticRecipients = false, explicitRec
   } else messageXML = `<t:Message>${subject}<t:Body BodyType="${bodyType}">${body}</t:Body>${recipientXML}</t:Message>`;
   return soap(`<m:CreateItem MessageDisposition="${save ? 'SaveOnly' : 'SendAndSaveCopy'}"><m:SavedItemFolderId><t:DistinguishedFolderId Id="${save ? 'drafts' : 'sentitems'}"/></m:SavedItemFolderId><m:Items>${messageXML}</m:Items></m:CreateItem>`);
 }
-function eventSOAP(data) {
+function newEventValues(data) {
   const start = new Date(data.start), end = new Date(data.end), attendees = emails(data.attendees || '');
   if (!data.title?.trim() || !Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start) throw new Error(tr('Укажите название и корректное время встречи'));
-  return soap(`<m:CreateItem SendMeetingInvitations="${attendees.length ? 'SendToAllAndSaveCopy' : 'SendToNone'}"><m:SavedItemFolderId><t:DistinguishedFolderId Id="calendar"/></m:SavedItemFolderId><m:Items><t:CalendarItem><t:Subject>${escapeXML(data.title)}</t:Subject><t:Body BodyType="Text">${escapeXML(data.body)}</t:Body><t:ReminderIsSet>true</t:ReminderIsSet><t:ReminderMinutesBeforeStart>15</t:ReminderMinutesBeforeStart><t:Start>${start.toISOString()}</t:Start><t:End>${end.toISOString()}</t:End><t:Location>${escapeXML(data.location)}</t:Location>${attendees.length ? `<t:RequiredAttendees>${attendees.map(email => `<t:Attendee><t:Mailbox><t:EmailAddress>${escapeXML(email)}</t:EmailAddress></t:Mailbox></t:Attendee>`).join('')}</t:RequiredAttendees>` : ''}</t:CalendarItem></m:Items></m:CreateItem>`);
+  return { start: start.toISOString(), end: end.toISOString(), attendees };
+}
+function eventSOAP(data) {
+  const { start, end, attendees } = newEventValues(data);
+  return soap(`<m:CreateItem SendMeetingInvitations="${attendees.length ? 'SendToAllAndSaveCopy' : 'SendToNone'}"><m:SavedItemFolderId><t:DistinguishedFolderId Id="calendar"/></m:SavedItemFolderId><m:Items><t:CalendarItem><t:Subject>${escapeXML(data.title)}</t:Subject><t:Body BodyType="Text">${escapeXML(data.body)}</t:Body><t:ReminderIsSet>true</t:ReminderIsSet><t:ReminderMinutesBeforeStart>15</t:ReminderMinutesBeforeStart><t:Start>${start}</t:Start><t:End>${end}</t:End><t:Location>${escapeXML(data.location)}</t:Location>${attendees.length ? `<t:RequiredAttendees>${attendees.map(email => `<t:Attendee><t:Mailbox><t:EmailAddress>${escapeXML(email)}</t:EmailAddress></t:Mailbox></t:Attendee>`).join('')}</t:RequiredAttendees>` : ''}</t:CalendarItem></m:Items></m:CreateItem>`);
 }
 const normalizeServer = require('../src/server.js').normalize;
 
-module.exports = { contact, typed, folder, synchronizationFolders, item, target, property, request, paging, findItems, getItems, update, importanceSOAP, walk, checkJSON, address, message, meetingTimeProposal, decodeHTMLAttribute, escapeXML, soap, parseSOAP, signatureFromConfiguration, signatureFromOwa, emails, sendSOAP, eventSOAP, normalizeServer, mailPreview };
+module.exports = { contact, typed, folder, synchronizationFolders, item, target, property, request, paging, findItems, getItems, update, importanceSOAP, walk, checkJSON, address, message, meetingTimeProposal, decodeHTMLAttribute, escapeXML, soap, parseSOAP, signatureFromConfiguration, signatureFromOwa, emails, sendSOAP, newEventValues, eventSOAP, normalizeServer, mailPreview };

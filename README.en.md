@@ -53,7 +53,7 @@ show an installation warning. Quit Aster Mail before a manual update.
 One account is supported. There is no offline database, shared-mailbox or
 PGP/S/MIME support yet. Compatibility depends on your Exchange configuration;
 working OWA access does not guarantee every feature.
-Connections use OWA by default. This mode supports sending and saving ordinary mail without attachments or inline images. On compatible servers, you can create rules based on sender and subject and change the mark-as-read action of existing rules. Meeting details and attachments are available over OWA. Editing meetings, replying to invitations, and checking for calendar conflicts in Aster require EWS. For other rule changes, sending attachments, and editing automatic replies, use Outlook on the web or enable EWS in the connection dialog.
+Connections use OWA by default. This mode supports sending and saving ordinary mail without attachments or inline images. On compatible servers, you can create rules based on sender and subject and change the mark-as-read action of existing rules. OWA mode supports viewing, creating, editing and cancelling meetings, responding to invitations, forwarding meetings, and changing reminders. Write support depends on the Exchange version. For other rule changes, sending attachments, and editing automatic replies, use Outlook on the web or enable EWS in the connection dialog.
 [Detailed limitations (Russian)](docs/USER-GUIDE.md#ограничения).
 
 ## Connect an AI agent through MCP

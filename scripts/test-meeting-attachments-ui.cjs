@@ -61,20 +61,28 @@ app.whenReady().then(async () => {
     await js(`previewComposeAttachment(new File(['composer text'],'draft.txt',{type:'text/plain'}),null)`);
     assert.equal(await js(`document.querySelector('#attachment-preview pre').textContent`), 'composer text');
     await js(`(() => {
-      closeAttachmentPreview(); state.demo = false; state.account = { sessionId: 'fictional', useEws: false };
+      closeAttachmentPreview(); state.demo = false; state.account = { sessionId: 'fictional', useEws: true };
       requests.length = 0;
       api = async operation => {
         requests.push(operation);
-        if (operation === 'eventDetails') return { ...fixtureMeeting, title: 'OWA meeting', attachments: [], html: '<p>OWA agenda</p>' };
-        throw new Error('Unexpected request in OWA mode');
+        if (operation === 'eventDetails') return { ...fixtureMeeting, title: 'Fictional meeting', isOrganizer: false, recurring: true, attachments: [], html: '' };
+        if (operation === 'eventConflicts') return { kind: 'unknown', start: fixtureMeeting.start, end: fixtureMeeting.end };
+        throw new Error('Unexpected request while opening the meeting');
       };
       return openMeeting(fixtureMeeting);
     })()`);
-    assert.deepEqual(await js('requests'), ['eventDetails']);
-    assert.equal(await js('document.querySelector(".meeting-card-header h2").textContent'), 'OWA meeting');
+    const cardGeometry = `(() => {
+      const { width, height } = document.querySelector('#modal').getBoundingClientRect();
+      return [width, height];
+    })()`;
+    const ewsSize = await js(cardGeometry);
+    await js('state.account.useEws = false; requests.length = 0; openMeeting(fixtureMeeting)');
+    assert.deepEqual(await js('requests'), ['eventDetails', 'eventConflicts']);
+    assert.equal(await js('document.querySelector(".meeting-card-header h2").textContent'), 'Fictional meeting');
     assert.deepEqual(await js('[...document.querySelectorAll(".meeting-toolbar button")].map(button => button.dataset.action)'),
-      ['meeting-local-reminders', 'open-owa']);
-    assert.equal(await js('Boolean(document.querySelector("#event-rsvp, #meeting-conflicts"))'), false);
+      ['meeting-local-reminders', 'meeting-edit', 'meeting-reply', 'meeting-reply-all', 'meeting-forward', 'meeting-delete']);
+    assert.equal(await js('document.querySelectorAll("#event-rsvp, #meeting-conflicts, #meeting-scope").length'), 3);
+    assert.deepEqual(await js(cardGeometry), ewsSize, 'OWA and EWS use the same meeting dialog size');
     console.log('PASS: meeting text/image previews, direct Office handoff, save, safe text, close/navigation races, and existing composer preview.');
   } finally {
     window?.destroy();

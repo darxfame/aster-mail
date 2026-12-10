@@ -662,7 +662,8 @@ async function loadReaderMeeting(selected, current, paint = renderReader) {
   if (selected.meetingResponse || selected.meetingProposal) return loadMeetingProposal(selected, current, paint);
   if (!selected.meeting?.id || selected.meeting.cancelled) return;
   try {
-    const meeting = state.demo ? window.asterDemo.events.find(e => e.id === selected.meeting.id) : await api('event', ref(selected.meeting));
+    const meeting = state.demo ? window.asterDemo.events.find(e => e.id === selected.meeting.id)
+      : await api(state.account?.useEws === false ? 'eventDetails' : 'event', ref(selected.meeting));
     if (meeting) {
       const originalStart = selected.meeting.start, originalEnd = selected.meeting.end;
       Object.assign(selected.meeting, { ...meeting, statusLoaded: true, invitationUpdated: originalStart !== meeting.start || originalEnd !== meeting.end });
@@ -926,7 +927,7 @@ async function compose(mode = 'new', contact = null, snapshot = null, options = 
     }
   }
   const useServer = source && (mode === 'new' ? source.autoAddSignature : source.autoAddSignatureOnReply);
-  if (useServer && !snapshot && composeAccount?.useEws === false && /<img\b/i.test(source.html)) {
+  if (useServer && !snapshot && !meeting && composeAccount?.useEws === false && /<img\b/i.test(source.html)) {
     const signatureDoc = new DOMParser().parseFromString(source.html, 'text/html');
     signatureDoc.querySelectorAll('img').forEach(image => image.remove());
     source = { ...source, html: signatureDoc.body.innerHTML, errors: {} };
@@ -955,7 +956,7 @@ async function compose(mode = 'new', contact = null, snapshot = null, options = 
     : tr('Это письмо в обсуждении встречи. Ваш статус участия не изменится.'));
   const hasHistory = !draftMode && mode !== 'new' && m;
   const attachmentNote = [
-    composeAccount?.useEws === false ? tr('Для отправки письма с вложениями откройте браузерный OWA или подключитесь с EWS.') : tr('Вложения до 20 МБ суммарно.'),
+    !meeting && composeAccount?.useEws === false ? tr('Для отправки письма с вложениями откройте браузерный OWA или подключитесь с EWS.') : tr('Вложения до 20 МБ суммарно.'),
     hasHistory && tr('Предыдущая переписка будет включена в письмо.'),
     mode === 'forward' && tr('При пересылке исходные вложения сохраняются.'),
   ].filter(Boolean).join(' ');
