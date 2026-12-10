@@ -63,12 +63,17 @@ test('module host rejects foreign frames, retired accounts and undeclared host m
 });
 test('module event delivery cannot turn a successful Exchange write into an error or replay it', async () => {
   const vm = require('node:vm'), source = await fs.readFile(path.join(__dirname, '../desktop/main.cjs'), 'utf8');
-  let writes = 0, polls = 0;
-  const client = { createEvent: async () => { writes++; return { id: 'fictional-meeting' }; } };
-  const context = vm.createContext({ tr: value => value, activeClient: client, client, operation: 'createEvent', data: {}, composeEntry: null, moduleHost: { publish() { throw new Error('Broken module'); } }, pollNotifications() { polls++; } });
-  const body = source.slice(source.indexOf('      let value;\n      if (operation === \'contentImages\')'), source.indexOf('\n    } catch (error) { return { ok: false, error: errorMessage(error, { operation, debug: debugErrors })'));
-  const result = await vm.runInContext(`(async () => {${body}})()`, context);
-  assert.equal(result.ok, true); assert.equal(result.value.id, 'fictional-meeting'); assert.equal(writes, 1); assert.equal(polls, 1);
+  for (const newline of ['\n', '\r\n']) {
+    const checkout = source.replace(/\r?\n/g, newline);
+    const start = checkout.search(/      let value;\r?\n      if \(operation === 'contentImages'\)/);
+    const end = checkout.indexOf('    } catch (error) { return { ok: false, error: errorMessage(error, { operation, debug: debugErrors })', start);
+    assert.ok(start >= 0 && end > start, 'The fixture must exercise the real operation handler');
+    let writes = 0, polls = 0;
+    const client = { createEvent: async () => { writes++; return { id: 'fictional-meeting' }; } };
+    const context = vm.createContext({ tr: value => value, activeClient: client, client, operation: 'createEvent', data: {}, composeEntry: null, moduleHost: { publish() { throw new Error('Broken module'); } }, pollNotifications() { polls++; } });
+    const result = await vm.runInContext(`(async () => {${checkout.slice(start, end)}})()`, context);
+    assert.equal(result.ok, true); assert.equal(result.value.id, 'fictional-meeting'); assert.equal(writes, 1); assert.equal(polls, 1);
+  }
 });
 test('event delivery excludes runtimes whose package is no longer the enabled version', () => {
   const { ModuleHost } = require('../desktop/module-host.cjs');
