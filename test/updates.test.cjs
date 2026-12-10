@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
 const { Updates, newer, releaseInfo, allowedURL, request, apiURL } = require('../desktop/updates.cjs');
 const payload = Buffer.from('fictional installer bytes');
 function release(number = '0.1.9', target = 'mac-arm64.dmg') {
@@ -25,6 +26,28 @@ test('stable numeric versions never downgrade or accept prereleases', () => {
   assert.equal(newer('0.1.7', '0.1.8'), false);
   for (const value of ['0.1.9-beta.1', '01.2.3', '1.2', '1.2.3/../../', '99999999999999999999.1.1']) assert.throws(() => newer(value, '0.1.8'));
   assert.equal(releaseInfo(release('0.1.8'), '0.1.9', 'darwin', 'arm64'), null);
+});
+test('release draft verification rejects changed bytes and checks the uploaded manifest', async t => {
+  const { directory } = await fixture(t);
+  const { name: manifestName, targets } = require('../desktop/update-manifest.cjs');
+  const draftFile = path.join(directory, 'draft.json');
+  const draft = { isDraft: true, tagName: 'v0.1.9', assets: targets.map(target => release('0.1.9', target).assets[0]) };
+  const writeDraft = () => fs.writeFile(draftFile, JSON.stringify(draft));
+  const verify = () => spawnSync(process.execPath, [
+    path.join(__dirname, '../scripts/update-manifest.cjs'), 'verify-draft', directory, '0.1.9', draftFile,
+  ], { encoding: 'utf8' });
+  await Promise.all(draft.assets.map(asset => fs.writeFile(path.join(directory, asset.name), payload)));
+  await writeDraft();
+  assert.equal(verify().status, 0);
+  const installer = path.join(directory, draft.assets[0].name);
+  await fs.writeFile(installer, Buffer.alloc(payload.length));
+  assert.match(verify().stderr, /Release asset mismatch/);
+  await fs.writeFile(installer, payload);
+  await fs.writeFile(path.join(directory, manifestName), payload);
+  assert.match(verify().stderr, /Unexpected release asset count/);
+  draft.assets.push({ ...draft.assets[0], name: manifestName });
+  await writeDraft();
+  assert.equal(verify().status, 0);
 });
 test('a signed release binds its version, deadline and installer bytes to a trusted key', async t => {
   const manifests = require('../desktop/update-manifest.cjs');

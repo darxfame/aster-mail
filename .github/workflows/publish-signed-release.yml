@@ -1,0 +1,89 @@
+name: Publish signed update
+on:
+  workflow_run:
+    workflows: [Publish installers]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: >-
+      vars.ASTER_AUTO_PUBLISH == 'true' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    environment: release-signing
+    runs-on: ubuntu-latest
+    concurrency: release-publication
+    permissions:
+      contents: write
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.workflow_run.head_branch }}
+      RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '22'
+      - name: Verify release tag and installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$RELEASE_SHA"
+          git merge-base --is-ancestor "$RELEASE_SHA" HEAD
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$TAG" != "$latest"
+          test "$(printf '%s\n' "$latest" "$TAG" | sort -V | tail -n 1)" = "$TAG"
+          ASSETS="$RUNNER_TEMP/release-assets"
+          mkdir "$ASSETS"
+          installers=()
+          for target in mac-arm64.dmg mac-arm64.zip windows-x64.exe; do
+            name="Aster-Mail-${TAG#v}-$target"
+            installers+=(--pattern "$name")
+          done
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,tagName > "$ASSETS/draft.json"
+          if jq -e '.assets[] | select(.name == "aster-update-manifest.json")' "$ASSETS/draft.json" >/dev/null; then
+            installers+=(--pattern aster-update-manifest.json)
+          fi
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$ASSETS" "${installers[@]}"
+          node scripts/update-manifest.cjs verify-draft "$ASSETS" "${TAG#v}" "$ASSETS/draft.json"
+          for installer in "$ASSETS"/Aster-Mail-*; do
+            gh attestation verify "$installer" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$TAG" --source-digest "$RELEASE_SHA" --deny-self-hosted-runners
+          done
+          echo "ASSETS=$ASSETS" >> "$GITHUB_ENV"
+      - name: Sign update manifest
+        shell: bash
+        env:
+          ASTER_RELEASE_UPDATE_KEY: ${{ secrets.ASTER_RELEASE_UPDATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -f "$ASSETS/aster-update-manifest.json" ]; then
+            node scripts/update-manifest.cjs verify "$ASSETS"
+            exit 0
+          fi
+          test -n "$ASTER_RELEASE_UPDATE_KEY"
+          key="$(mktemp)"
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s\n' "$ASTER_RELEASE_UPDATE_KEY" > "$key"
+          unset ASTER_RELEASE_UPDATE_KEY
+          node scripts/update-manifest.cjs sign "$ASSETS" "${TAG#v}" "$key"
+          node scripts/update-manifest.cjs verify "$ASSETS"
+      - name: Publish verified release
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" "$ASSETS/aster-update-manifest.json" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,tagName > "$ASSETS/draft.json"
+          node scripts/update-manifest.cjs verify-draft "$ASSETS" "${TAG#v}" "$ASSETS/draft.json"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
