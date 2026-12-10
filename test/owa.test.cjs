@@ -194,6 +194,26 @@ test('cancelled meeting is not sent an RSVP', async () => {
   assert.deepEqual(await client.respond({ ref: { id: 'event' }, response: 'DeclineItem' }), { status: 'cancelled' });
   assert.equal(calls.length, 1); assert.ok(calls[0].url.includes('GetCalendarEvent'));
 });
+test('OWA calendar details fall back to GetItem only when the calendar action is unavailable', async () => {
+  for (const status of [404, 403]) {
+    const { client, calls } = mock(url => url.includes('action=GetCalendarEvent')
+      ? { status, text: '' }
+      : ok({ Items: [{ ItemId: { Id: 'event' }, Subject: 'Fictional meeting', Start: '2026-10-29T10:00:00Z', End: '2026-10-29T11:00:00Z' }] }));
+    client.owaOnly = true;
+    if (status === 403) {
+      await assert.rejects(client.eventDetails({ id: 'event' }), /403/);
+      assert.equal(calls.length, 1);
+    } else {
+      const event = await client.eventDetails({ id: 'event', changeKey: 'stale' });
+      assert.equal(event.title, 'Fictional meeting');
+      assert.equal(event.start, '2026-10-29T10:00:00.000Z');
+      assert.deepEqual(event.ref, { id: 'event', changeKey: '' });
+      assert.match(calls[1].url, /\/owa\/service\.svc\?action=GetItem/);
+      assert.equal(JSON.parse(decodeURIComponent(calls[1].options.headers['X-OWA-UrlPostData'])).Body.ItemIds[0].ChangeKey, undefined);
+      assert.equal(calls.length, 2);
+    }
+  }
+});
 test('RSVP uses the current change key and sends exactly once', async () => {
   const { client, calls } = mock(url => url.includes('service.svc') ? ok({ Items: [{ ItemId: { Id: 'event', ChangeKey: 'fresh' }, Subject: 'Meeting', IsCancelled: false }] }) : { status: 200, text: soapOK() });
   assert.deepEqual(await client.respond({ ref: { id: 'event', changeKey: 'stale' }, response: 'AcceptItem' }), { status: 'sent' });

@@ -60,6 +60,26 @@ app.whenReady().then(async () => {
     await js(`window.aster=null;state.demo=true;state.account=null;api=originalApi;compose('new')`);
     await js(`previewComposeAttachment(new File(['composer text'],'draft.txt',{type:'text/plain'}),null)`);
     assert.equal(await js(`document.querySelector('#attachment-preview pre').textContent`), 'composer text');
+    await js(`(() => {
+      closeAttachmentPreview(); state.demo = false; state.account = { sessionId: 'fictional', useEws: false };
+      requests.length = 0;
+      api = async operation => {
+        requests.push(operation);
+        if (operation === 'eventDetails') return { ...fixtureMeeting, title: 'OWA meeting', attachments: [], html: '<p>OWA agenda</p>' };
+        throw new Error('Unexpected request in OWA mode');
+      };
+      return openMeeting(fixtureMeeting);
+    })()`);
+    assert.deepEqual(await js('requests'), ['eventDetails']);
+    assert.equal(await js('document.querySelector(".meeting-card-header h2").textContent'), 'OWA meeting');
+    assert.deepEqual(await js('[...document.querySelectorAll(".meeting-toolbar button")].map(button => button.dataset.action)'),
+      ['meeting-local-reminders', 'open-owa']);
+    assert.equal(await js('Boolean(document.querySelector("#event-rsvp, #meeting-conflicts"))'), false);
     console.log('PASS: meeting text/image previews, direct Office handoff, save, safe text, close/navigation races, and existing composer preview.');
-  } finally { window?.destroy(); await fs.rm(profile, { recursive: true, force: true, maxRetries: 3 }); }
+  } finally {
+    window?.destroy();
+    await fs.rm(profile, { recursive: true, force: true, maxRetries: 3 }).catch(error => {
+      if (process.platform !== 'win32' || !['EPERM', 'EBUSY', 'ENOTEMPTY'].includes(error.code)) throw error;
+    });
+  }
 }).then(() => app.exit(0), error => { console.error(error); app.exit(1); });

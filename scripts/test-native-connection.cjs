@@ -73,6 +73,23 @@ app.whenReady().then(async () => {
         } else if (action === 'GetMailboxMessageConfiguration') {
           assert.equal(request.headers['x-owa-urlpostdata'], '%7B%7D');
           text = JSON.stringify({ SignatureText: 'Synthetic signature', AutoAddSignature: true });
+        } else if (action === 'GetCalendarEvent') {
+          assert.equal(request.headers['x-owa-actionname'], 'GetCalendarEventAction');
+          const { Header, Body } = JSON.parse(decodeURIComponent(request.headers['x-owa-urlpostdata']));
+          assert.equal(Header.RequestServerVersion, 'V2_75');
+          assert.equal(Header.TimeZoneContext.TimeZoneDefinition.Id, 'UTC');
+          const series = Body.EventIds[0].__type === 'RecurringMasterItemId:#Exchange';
+          assert.equal(series ? Body.EventIds[0].OccurrenceId : Body.EventIds[0].Id, 'fictional-meeting');
+          assert.equal(Body.ItemShape.BodyType, 'HTML');
+          text = JSON.stringify({ Body: { Items: [{
+            ItemId: { Id: series ? 'fictional-series' : 'fictional-meeting', ChangeKey: 'fresh' }, Subject: 'Fictional meeting',
+            CalendarItemType: series ? 'RecurringMaster' : 'Occurrence',
+            Start: '2026-10-29T10:00:00Z', End: '2026-10-29T11:00:00Z', MyResponseType: 'Tentative',
+            Body: { BodyType: 'HTML', Value: '<p>Agenda</p><img src="cid:picture">' },
+            Organizer: { Mailbox: { EmailAddress: 'organizer@example.test' } },
+            RequiredAttendees: [{ Mailbox: { EmailAddress: 'guest@example.test' } }],
+            Attachments: [{ AttachmentId: { Id: 'picture+/' }, ContentId: 'picture', Size: png.length, ContentType: 'image/png' }],
+          }] } });
         } else if (action === 'GetItem') {
           text = JSON.stringify({ Body: { Items: [{ ItemId: { Id: 'mail', ChangeKey: 'key' }, Subject: 'Fictional picture',
             Body: { BodyType: 'HTML', Value: '<img src="cid:picture"><img src="/owa/service.svc/s/GetFileAttachment?id=picture%2B%2F&amp;X-OWA-CANARY=stale">' },
@@ -139,9 +156,17 @@ app.whenReady().then(async () => {
     assert.equal(attachmentReads, 1);
     assert.equal(Object.keys(images.images).length, 2);
     assert.ok(Object.values(images.images).every(image => image === `data:image/png;base64,${png.toString('base64')}`));
+    const event = await owa.eventDetails({ id: 'fictional-meeting', changeKey: 'stale' });
+    assert.equal(event.html, '<p>Agenda</p><img src="cid:picture">');
+    assert.equal(event.ref.changeKey, 'fresh');
+    assert.equal(event.response, 'Tentative');
+    assert.equal(event.attendees[0].email, 'guest@example.test');
+    assert.equal((await owa.eventDetails({ ...event.ref, scope: 'series' })).id, 'fictional-series');
+    assert.equal((await owa.eventImage({ id: 'picture+/', ref: event.ref })).dataURL, images.images['cid:picture']);
+    assert.equal((await owa.contentImages({ kind: 'event', ref: event.ref })).images['cid:picture'], images.images['cid:picture']);
     await assert.rejects(owa.ews('GetInboxRules', ''), /EWS/);
     assert.equal(posts, 3);
-    console.log('PASS: native OWA-only mail, rules and signature');
+    console.log('PASS: native OWA-only mail, rules, signature, meeting details, recurrence and images');
     await accountSession.closeAllConnections();
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }

@@ -87,14 +87,14 @@ class OWAClient {
     }
     finally { if (['CreateItem', 'SendItem', 'UpdateItem', 'MoveItem', 'DeleteItem'].includes(action)) this.mailCache.clear({ preserveImages: true }); }
   }
-  async requestJSON(action, payload, { retry = true, headerBody = false, followRedirects = true } = {}) {
+  async requestJSON(action, payload, { retry = true, headerBody = false, followRedirects = true, actionName = action } = {}) {
     if (['CreateItem', 'UpdateItem', 'MoveItem', 'DeleteItem', 'SendItem'].includes(action)) retry = false;
     if (!this.canary) await this.authenticate();
     const body = JSON.stringify(payload);
     const response = await this.transport(`${this.origin}/owa/service.svc?action=${action}&EP=1&ID=-100&AC=1`, {
       method: 'POST', headers: {
         'Content-Type': 'application/json; charset=UTF-8', Accept: '*/*',
-        'X-OWA-CANARY': this.canary, Action: action, 'X-OWA-ActionName': action,
+        'X-OWA-CANARY': this.canary, Action: action, 'X-OWA-ActionName': actionName,
         'X-OWA-ActionId': '-100', 'X-OWA-Attempt': '1', 'X-Requested-With': 'XMLHttpRequest',
         Origin: this.origin, Referer: `${this.origin}/owa/`,
         ...(headerBody ? { 'X-OWA-UrlPostData': encodeURIComponent(body) } : {}),
@@ -103,7 +103,7 @@ class OWAClient {
     if ([401, 440, 449].includes(response.status)) {
       this.canary = null;
       this.onConnectionState?.('reconnecting');
-      if (retry) { await this.authenticate(); return this.call(action, payload, { retry: false, headerBody }); }
+      if (retry) { await this.authenticate(); return this.call(action, payload, { retry: false, headerBody, followRedirects, actionName }); }
       throw Object.assign(new Error(tr('Сессия истекла. Соединение восстанавливается; операция не повторялась.')), { connectionError: true });
     }
     checkConnectionStatus(response.status);
@@ -112,7 +112,7 @@ class OWAClient {
     try { json = JSON.parse(response.text.replace(/^\uFEFF/, '')); } catch {
       if (/^\s*(?:<!doctype|<html|<form)/i.test(response.text)) {
         this.canary = null; this.onConnectionState?.('reconnecting');
-        if (retry) { await this.authenticate(); return this.call(action, payload, { retry: false, headerBody }); }
+        if (retry) { await this.authenticate(); return this.call(action, payload, { retry: false, headerBody, followRedirects, actionName }); }
       }
       throw Object.assign(new Error(`OWA ${action}${tr(": вместо JSON получена страница входа или неподдерживаемый ответ.")}`), { connectionError: true });
     }
@@ -395,10 +395,15 @@ class OWAClient {
     return json.Body.Items.filter(o => o.ItemId?.Id).map(calendarEvents.normalize);
   }
 
-  async event(ref) {
+  async event(ref, { details = false, scope = 'single' } = {}) {
+    const eventId = scope === 'series' ? P.typed('RecurringMasterItemId', { OccurrenceId: ref.id }) : P.item(ref);
     const json = await this.call('GetCalendarEvent', P.request('GetCalendarEvent', {
-      EventIds: [P.item(ref)], ItemShape: P.typed('ItemResponseShape', { BaseShape: 'AllProperties', BodyType: 'Text', MaximumBodySize: 65536 }),
-    }, 'V2017_08_18'));
+      EventIds: [eventId],
+      ItemShape: P.typed('ItemResponseShape', {
+        BaseShape: 'AllProperties', BodyType: details ? 'HTML' : 'Text', MaximumBodySize: 65536,
+        ...(details ? { FilterHtmlContent: true } : {}),
+      }),
+    }, details ? 'V2_75' : 'V2017_08_18'), details ? { headerBody: true, actionName: 'GetCalendarEventAction' } : undefined);
     const o = P.walk(json, o => o.ItemId?.Id && o.Subject !== undefined)[0];
     if (!o) throw new Error(tr('Встреча не найдена'));
     const detail = calendarEvents.normalize(o);
@@ -406,10 +411,25 @@ class OWAClient {
   }
   async eventDetails(data) {
     const scope = data.scope || 'single';
+    if (!['single', 'series'].includes(scope)) throw new Error(tr('Некорректная ссылка на встречу'));
     if (scope === 'series') {
       const occurrence = await this.eventDetails({ ...data, scope: 'single' });
       if (occurrence.calendarType === 'RecurringMaster') return occurrence;
       if (!occurrence.recurring) throw new Error(tr('Эта встреча не является частью ряда'));
+    }
+    if (this.owaOnly) {
+      const ref = { id: data.id };
+      try { return await this.event(data, { details: true, scope }); }
+      catch (error) {
+        if (scope !== 'single') throw error;
+        if (data.changeKey && error.code === 'ErrorInvalidChangeKey') return this.event(ref, { details: true });
+        if (![404, 405, 501].includes(error.status) && !['ErrorInvalidServerVersion', 'ErrorNotImplemented'].includes(error.code)) throw error;
+        const json = await this.call('GetItem', P.getItems([ref]), { headerBody: true, actionName: 'GetMailItem' });
+        const item = P.walk(json, value => value.ItemId?.Id === ref.id && value.Start !== undefined && value.End !== undefined)[0];
+        if (!item) throw new Error(tr('Exchange не вернул карточку календаря'));
+        const detail = calendarEvents.normalize(item);
+        return { ...detail, ref: { id: detail.id, changeKey: detail.changeKey } };
+      }
     }
     const response = await this.ews('GetItem', calendarEvents.getSOAP(data, scope));
     const o = P.walk(response, o => o.ItemId?.['@_Id'] && o.Start !== undefined)[0];
@@ -447,11 +467,19 @@ class OWAClient {
     const current = await this.eventDetails(data.ref);
     const attachment = current.attachments.find(a => a.id === data.id);
     if (!attachment || attachment.size > 5 * 1024 * 1024 || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(attachment.type)) throw new Error(tr('Недоступное изображение'));
-    const response = await this.ews('GetAttachment', P.soap(`<m:GetAttachment><m:AttachmentIds><t:AttachmentId Id="${P.escapeXML(data.id)}"/></m:AttachmentIds></m:GetAttachment>`));
+    const checked = require('./raster-images.cjs').inspect(await this.readContentAttachment(data.id));
+    return { dataURL: checked.dataURL, decodedBytes: checked.decodedBytes };
+  }
+  async readContentAttachment(id) {
+    if (this.owaOnly) {
+      const bytes = await this.attachment(id);
+      if (bytes.length > 5 * 1024 * 1024) throw new Error(tr('Изображение превышает 5 МБ'));
+      return { ContentType: require('./raster-images.cjs').rasterType(bytes), Content: bytes.toString('base64') };
+    }
+    const response = await this.ews('GetAttachment', P.soap(`<m:GetAttachment><m:AttachmentIds><t:AttachmentId Id="${P.escapeXML(id)}"/></m:AttachmentIds></m:GetAttachment>`));
     const image = P.walk(response, o => o.Content !== undefined && o.ContentType !== undefined)[0];
     if (!image) throw new Error(tr('Exchange не вернул изображение'));
-    const checked = require('./raster-images.cjs').inspect(image);
-    return { dataURL: checked.dataURL, decodedBytes: checked.decodedBytes };
+    return image;
   }
   async contentImages(data, settings) {
     if (!['message', 'event'].includes(data.kind)) throw new Error(tr('Некорректный тип содержимого'));
@@ -459,17 +487,7 @@ class OWAClient {
     const images = require('./content-images.cjs');
     const allowed = images.imagePolicy(this.origin, settings, data.allowRemote === true);
     return images.load(current, id => this.mailCache.get(`image:attachment:${id}`, async () => {
-      if (this.owaOnly && data.kind === 'message') {
-        const { rasterType, inspect } = require('./raster-images.cjs');
-        const bytes = await this.attachment(id);
-        if (bytes.length > 5 * 1024 * 1024) throw new Error(tr('Изображение превышает 5 МБ'));
-        const image = { ContentType: rasterType(bytes), Content: bytes.toString('base64') };
-        inspect(image); // Never cache a failed image read.
-        return image;
-      }
-      const response = await this.ews('GetAttachment', P.soap(`<m:GetAttachment><m:AttachmentIds><t:AttachmentId Id="${P.escapeXML(id)}"/></m:AttachmentIds></m:GetAttachment>`));
-      const image = P.walk(response, o => o.Content !== undefined && o.ContentType !== undefined)[0];
-      if (!image) throw new Error(tr('Exchange не вернул изображение'));
+      const image = await this.readContentAttachment(id);
       calendarEvents.imageData(image);
       return image;
     }, { ttl: 300000 }), this.imageTransport ? url => this.mailCache.get(`image:remote:${JSON.stringify([url, settings?.imageAllow, settings?.imageDeny, settings?.blockExternalImages === true, data.allowRemote === true])}`, async () => {
