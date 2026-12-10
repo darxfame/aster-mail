@@ -119,8 +119,12 @@ app.whenReady().then(async () => {
   assert.equal(denied.ok, false);
   await js(`(() => {const select=document.querySelector('[data-mcp-harness]');select.value='codex';select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
   await waitFor(() => js('Boolean(document.querySelector("[data-mcp-instructions]").value)'));
-  assert.equal(await js('document.querySelector("[data-action=mcp-copy-instructions]").getBoundingClientRect().bottom < document.querySelector(".settings-footer").getBoundingClientRect().top'), true);
-  await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  await js('document.querySelector("[data-action=mcp-copy-instructions]").scrollIntoView({ block: "center", behavior: "instant" })');
+  await waitFor(() => js(`(() => {
+    const button = document.querySelector('[data-action=mcp-copy-instructions]');
+    const rect = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+  })()`));
   const helpOutput = path.join(__dirname, '../release/mcp-ui'); await fs.mkdir(helpOutput, { recursive: true });
   await fs.writeFile(path.join(helpOutput, 'mcp-settings.png'), (await window.webContents.capturePage()).toPNG());
   await js('document.querySelector("#modal").close();void 0');

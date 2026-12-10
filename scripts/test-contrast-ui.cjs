@@ -13,6 +13,7 @@ async function main() {
   try {
     await window.loadFile(path.join(__dirname, '../src/index.html'));
     const tour = await window.webContents.executeJavaScript(`(() => {
+      applyLanguage('ru');
       document.querySelector('.welcome-actions [data-action="welcome-tour"]').click();
       const dialog = document.querySelector('#modal');
       const titles = [];
