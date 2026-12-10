@@ -719,7 +719,8 @@ function validate(operation, data) {
   if (!data || typeof data !== 'object' || JSON.stringify(data).length > 30_000_000) throw new Error('Invalid request');
   if (['message', 'event', 'eventDetails', 'meetingProposal', 'joinEvent'].includes(operation) && (typeof data.id !== 'string' || data.id.length > 16000)) throw new Error('Invalid item reference');
   if (['change', 'move', 'respond'].includes(operation) && typeof data.ref?.id !== 'string') throw new Error('Invalid item reference');
-  if (['editDraft', 'eventConflicts', 'updateEvent', 'removeEvent', 'eventMessage', 'eventImage', 'contentImages'].includes(operation) && (typeof data.ref?.id !== 'string' || data.ref.id.length > 16000)) throw new Error('Invalid content reference');
+  if ((['editDraft', 'updateEvent', 'removeEvent', 'eventMessage', 'eventImage', 'contentImages'].includes(operation) || operation === 'eventConflicts' && data.ref !== undefined) && (typeof data.ref?.id !== 'string' || data.ref.id.length > 16000)) throw new Error('Invalid content reference');
+  if (operation === 'eventConflicts' && data.ref === undefined && [data.start, data.end].some(value => typeof value !== 'string' || value.length > 40 || !Number.isFinite(Date.parse(value)))) throw new Error('Invalid meeting interval');
   if (data.scope !== undefined && !['single', 'series'].includes(data.scope)) throw new Error('Invalid meeting scope');
   if (operation === 'change' && (data.field === 'Importance' ? !['High', 'Normal'].includes(data.value) : typeof data.value !== 'boolean')) throw new Error('Invalid value');
   if (operation === 'messages' && (typeof data.folder !== 'string' || !Number.isInteger(data.offset || 0) || (data.offset || 0) < 0)) throw new Error('Invalid folder or offset');

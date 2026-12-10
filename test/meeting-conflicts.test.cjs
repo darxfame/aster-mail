@@ -44,7 +44,53 @@ test('conflicts read the current event and query only its current interval witho
   const result = await client.eventConflicts({ ref: { id: 'old' } });
   assert.equal(result.kind, 'free'); assert.equal(result.id, 'self'); assert.equal(result.changeKey, 'fresh'); assert.deepEqual(calls, ['FindItem']);
 });
-test('an unlinked meeting request remains visible with unknown availability', () => {
+test('OWA checks only the account calendar for an external invitation with 500 attendees', async () => {
+  const client = new OWAClient({ server: 'https://mail.example.test', username: 'fictional', useEws: false }, async () => assert.fail('Unexpected transport'), async () => 'token');
+  const calls = [];
+  const calendarItem = { ItemId: { Id: 'self' }, Start: meeting.start, End: meeting.end, LegacyFreeBusyStatus: 'Tentative' };
+  let view = { Items: [calendarItem] }, root = { Items: [calendarItem], IncludesLastItemInRange: true, TotalItemsInView: 1 };
+  client.eventDetails = async () => ({ ...meeting, attendees: Array.from({ length: 500 }, (_, i) => ({ email: `${i}@external.example.test` })) });
+  client.calendarView = async () => view;
+  client.call = async (operation, payload) => {
+    calls.push({ operation, payload });
+    return { Body: { ResponseMessages: { Items: [{ RootFolder: root }] } } };
+  };
+  const check = () => client.eventConflicts({ ref: { id: meeting.id } });
+  assert.equal((await check()).kind, 'free');
+  assert.deepEqual(calls.map(call => call.operation), ['FindItem']);
+  const { Header, Body } = calls[0].payload;
+  assert.deepEqual(Body.ParentFolderIds.map(folder => folder.Id), ['calendar']);
+  assert.equal(Body.Paging.__type, 'CalendarPageView:#Exchange');
+  assert.equal(Header.TimeZoneContext.TimeZoneDefinition.Id, 'UTC');
+  assert.equal(Date.parse(Body.Paging.StartDate + 'Z'), Date.parse(meeting.start));
+  assert.equal(Date.parse(Body.Paging.EndDate + 'Z'), Date.parse(meeting.end));
+  assert.doesNotMatch(JSON.stringify(Body), /external\.example/);
+  root = { Items: [{ ...calendarItem, ItemId: { Id: 'other' }, LegacyFreeBusyStatus: 'Busy' }], IncludesLastItemInRange: false, TotalItemsInView: 1 };
+  const busy = await check();
+  assert.equal(busy.kind, 'busy');
+  assert.equal(busy.complete, false);
+  view = { Items: root.Items };
+  root = { Items: [], IncludesLastItemInRange: true, TotalItemsInView: 0 };
+  assert.equal((await check()).kind, 'busy', 'A second read cannot hide an overlap from the calendar view');
+  client.call = async () => { throw new Error('FindItem unavailable'); };
+  assert.equal((await check()).kind, 'busy');
+  view = { Items: [calendarItem] };
+  assert.equal((await check()).kind, 'unknown');
+  view = { ...view, IncludesLastItemInRange: true };
+  assert.equal((await check()).kind, 'free');
+});
+test('an invitation with known times needs no calendar item to check the account calendar', async () => {
+  const client = new OWAClient({ server: 'https://mail.example.test', username: 'fictional' }, async () => assert.fail('Unexpected transport'), async () => 'token');
+  client.eventDetails = async () => assert.fail('The invitation has no calendar item');
+  client.ews = async (operation, body) => {
+    assert.equal(operation, 'FindItem');
+    assert.match(body, /<t:DistinguishedFolderId Id="calendar"\/>/);
+    return { RootFolder: { '@_IncludesLastItemInRange': 'true', '@_TotalItemsInView': '0', Items: '' } };
+  };
+  assert.equal((await client.eventConflicts({ start: meeting.start, end: meeting.end })).kind, 'free');
+  assert.equal((await client.eventConflicts({ start: meeting.end, end: meeting.start })).kind, 'unknown');
+});
+test('an unlinked meeting request without times retains an unknown interval', () => {
   const { message } = require('../desktop/protocol.cjs');
   const result = message({ ItemId: { Id: 'invitation' }, ItemClass: 'IPM.Schedule.Meeting.Request', Subject: 'Fictional invitation' });
   assert.equal(result.meeting.id, ''); assert.equal(result.meeting.start, null);

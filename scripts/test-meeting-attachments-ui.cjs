@@ -83,7 +83,24 @@ app.whenReady().then(async () => {
       ['meeting-local-reminders', 'meeting-edit', 'meeting-reply', 'meeting-reply-all', 'meeting-forward', 'meeting-delete']);
     assert.equal(await js('document.querySelectorAll("#event-rsvp, #meeting-conflicts, #meeting-scope").length'), 3);
     assert.deepEqual(await js(cardGeometry), ewsSize, 'OWA and EWS use the same meeting dialog size');
-    console.log('PASS: meeting text/image previews, direct Office handoff, save, safe text, close/navigation races, and existing composer preview.');
+    await js(`(() => {
+      document.querySelector('#modal').close();
+      const { start, end } = fixtureMeeting;
+      const invitation = window.asterDemo.messages.find(message => message.meeting);
+      state.selected = { ...invitation, meeting: { id: '', start, end } };
+      requests.length = 0;
+      api = async (operation, data) => {
+        if (operation === 'personPhoto') return null;
+        requests.push({ operation, data });
+        return { kind: 'free', complete: true, start, end };
+      };
+      return loadReaderMeeting(state.selected, () => true);
+    })()`);
+    const interval = await js('({ start: fixtureMeeting.start, end: fixtureMeeting.end })');
+    assert.deepEqual(await js('requests'), [{ operation: 'eventConflicts', data: interval }]);
+    assert.equal(await js('document.querySelector(".meeting-banner .conflict-free strong").textContent === tr("Слот свободен")'), true);
+    assert.equal(await js('document.querySelector(".meeting-banner [data-action=rsvp]") === null'), true);
+    console.log('PASS: meeting previews, Office handoff, composer preview, and calendar conflicts for an unlinked invitation.');
   } finally {
     window?.destroy();
     await fs.rm(profile, { recursive: true, force: true, maxRetries: 3 }).catch(error => {

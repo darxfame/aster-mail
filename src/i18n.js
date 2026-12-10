@@ -563,7 +563,7 @@
     "Слот свободен": "Time slot is free",
     "Есть пересечение": "Scheduling conflict",
     "Есть предварительная занятость": "Tentative scheduling conflict",
-    "Не удалось полностью проверить занятость": "Could not fully check availability",
+    "Не удалось полностью проверить ваш календарь": "Could not fully check your calendar",
     "Проверка неполная: возможны другие пересечения.": "The check is incomplete: there may be other conflicts.",
     "Занятое время": "Busy time",
     "Для этой встречи": "For this occurrence",

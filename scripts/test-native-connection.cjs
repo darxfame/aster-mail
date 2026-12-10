@@ -112,6 +112,15 @@ app.whenReady().then(async () => {
           text = JSON.stringify({ Body: { ResponseMessages: { Items: [{ ResponseCode: 'NoError' }] } } });
         } else if (action === 'GetCalendarView') {
           text = JSON.stringify({ Body: { Items: [] } });
+        } else if (action === 'FindItem') {
+          let data = '';
+          for await (const chunk of request) data += chunk;
+          const { Body, Header } = JSON.parse(data);
+          assert.equal(Header.TimeZoneContext.TimeZoneDefinition.Id, 'UTC');
+          assert.deepEqual(Body.ParentFolderIds.map(folder => folder.Id), ['calendar']);
+          assert.equal(Body.Paging.__type, 'CalendarPageView:#Exchange');
+          const RootFolder = { IncludesLastItemInRange: true, TotalItemsInView: 0 };
+          text = JSON.stringify({ Body: { ResponseMessages: { Items: [{ ResponseCode: 'NoError', RootFolder }] } } });
         } else if (action === 'GetCalendarEvent') {
           assert.equal(request.headers['x-owa-actionname'], 'GetCalendarEventAction');
           const { Header, Body } = JSON.parse(decodeURIComponent(request.headers['x-owa-urlpostdata']));
@@ -220,7 +229,7 @@ app.whenReady().then(async () => {
     assert.equal(Date.parse(moved.start), Date.parse('2026-10-30T13:30:00Z'));
     assert.equal(Date.parse(moved.end) - Date.parse(moved.start), 60 * 60 * 1000);
     const conflicts = await owa.eventConflicts({ ref: event.ref });
-    assert.equal(conflicts.kind, 'unknown', 'A calendar view without completeness metadata cannot confirm a free slot');
+    assert.equal(conflicts.kind, 'free', 'FindItem confirms completeness when GetCalendarView omits it');
     assert.equal((await owa.eventImage({ id: 'picture+/', ref: event.ref })).dataURL, images.images['cid:picture']);
     assert.equal((await owa.contentImages({ kind: 'event', ref: event.ref })).images['cid:picture'], images.images['cid:picture']);
     await assert.rejects(owa.ews('GetInboxRules', ''), /EWS/);

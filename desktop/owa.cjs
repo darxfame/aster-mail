@@ -454,15 +454,20 @@ class OWAClient {
   async eventConflicts(data) {
     const C = require('./meeting-conflicts.cjs');
     const { analyze } = require('../src/meeting-conflicts.js');
-    const meeting = await this.eventDetails(data.ref);
+    const meeting = data.ref ? await this.eventDetails(data.ref) : { start: data.start, end: data.end };
     let result = analyze(meeting, [], false);
     if (!meeting.cancelled && this.owaOnly) {
       const range = C.range(meeting);
       if (range) {
         const view = await this.calendarView(range);
-        const entries = view.Items.filter(item => item.ItemId?.Id);
+        const entries = view.Items.filter(item => item?.ItemId?.Id);
         const complete = view.IncludesLastItemInRange === true && entries.length === view.Items.length;
         result = analyze(meeting, entries.map(calendarEvents.normalize), complete);
+        if (view.IncludesLastItemInRange === undefined) {
+          // Unlike GetCalendarView, FindItem can confirm whether the entire interval was returned.
+          try { result = C.normalizeOwa(await this.call('FindItem', C.owaQuery(range)), meeting, entries) || result; }
+          catch { /* Keep any conflicts found by GetCalendarView if this Exchange version rejects the check. */ }
+        }
       }
     } else if (!meeting.cancelled) {
       const payload = C.query(meeting);

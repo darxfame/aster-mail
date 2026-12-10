@@ -1,14 +1,15 @@
 /* Conflict checks are reads; they never change participation or invitation state. */
 async function loadMeetingConflicts(meeting) {
-  if (meeting.cancelled || !meeting.id) return { kind: 'unknown', complete: false, conflicts: [], tentative: [] };
+  if (meeting.cancelled || !meeting.id && !(Date.parse(meeting.start) < Date.parse(meeting.end))) return { kind: 'unknown', complete: false, conflicts: [], tentative: [] };
   try {
-    const result = state.demo ? window.asterMeetingConflicts.analyze(meeting, window.asterDemo.events, true) : await api('eventConflicts', { ref: ref(meeting) });
+    const data = meeting.id ? { ref: ref(meeting) } : { start: meeting.start, end: meeting.end };
+    const result = state.demo ? window.asterMeetingConflicts.analyze(meeting, window.asterDemo.events, true) : await api('eventConflicts', data);
     return { ...result, updated: result.start !== meeting.start || result.end !== meeting.end };
   } catch { return { kind: 'unknown', complete: false, conflicts: [], tentative: [] }; }
 }
 function meetingConflictMarkup(result) {
   const kind = result?.kind || 'loading';
-  const label = { loading: tr('Проверяем занятость…'), free: tr('Слот свободен'), busy: tr('Есть пересечение'), tentative: tr('Есть предварительная занятость'), unknown: tr('Не удалось полностью проверить занятость') }[kind];
+  const label = { loading: tr('Проверяем занятость…'), free: tr('Слот свободен'), busy: tr('Есть пересечение'), tentative: tr('Есть предварительная занятость'), unknown: tr('Не удалось полностью проверить ваш календарь') }[kind];
   const rows = [...(result?.conflicts || []), ...(result?.tentative || [])].slice(0, 5);
   return `<section class="meeting-conflicts conflict-${kind}" role="status"><strong>${esc(label)}</strong>${result?.updated ? `<p>${tr("Время встречи изменилось. Проверено актуальное время ниже.")}</p>` : ''}${result && !result.complete && kind !== 'unknown' ? `<p>${tr('Проверка неполная: возможны другие пересечения.')}</p>` : ''}${rows.map(item => `<p>${esc(time(item.start))}–${esc(time(item.end))} · ${esc(item.title || tr('Занятое время'))}</p>`).join('')}${result?.start ? `<small>${tr('Для этой встречи')} · ${esc(dateFormat(result.start, { day: 'numeric', month: 'short' }))} · ${esc(time(result.start))}–${esc(time(result.end))}</small>` : ''}</section>`;
 }
