@@ -83,6 +83,34 @@ app.whenReady().then(async () => {
       ['meeting-local-reminders', 'meeting-edit', 'meeting-reply', 'meeting-reply-all', 'meeting-forward', 'meeting-delete']);
     assert.equal(await js('document.querySelectorAll("#event-rsvp, #meeting-conflicts, #meeting-scope").length'), 3);
     assert.deepEqual(await js(cardGeometry), ewsSize, 'OWA and EWS use the same meeting dialog size');
+    window.setContentSize(1280, 900);
+    const participantsHeight = body => js(`(() => {
+      activeMeeting.attendees = Array.from({ length: 60 }, (_, i) => ({ name: 'Participant ' + i }));
+      activeMeeting.html = '';
+      activeMeeting.body = ${JSON.stringify(body)};
+      renderMeetingCard();
+      const { width } = document.querySelector('#modal').getBoundingClientRect();
+      const list = document.querySelector('.meeting-attendee-scroll');
+      return { width, visible: list.clientHeight, total: list.scrollHeight };
+    })()`);
+    const emptyBody = await participantsHeight('');
+    const longBody = await participantsHeight('Fictional agenda\n'.repeat(45));
+    assert.ok(emptyBody.width >= 1100, JSON.stringify(emptyBody));
+    assert.equal(emptyBody.visible, longBody.visible, 'The people list has its own height regardless of the description');
+    assert.ok(emptyBody.visible >= 250 && emptyBody.total > emptyBody.visible, JSON.stringify(emptyBody));
+    window.setContentSize(955, 820);
+    for (const zoom of [1, 1.5, 2]) {
+      window.webContents.setZoomFactor(zoom);
+      const bounds = await js(`(() => {
+        const dialog = document.querySelector('#modal');
+        const { left, right, width } = dialog.getBoundingClientRect();
+        const close = dialog.querySelector('.meeting-card-header [data-action=close]').getBoundingClientRect();
+        return { left, right, width, viewport: innerWidth, close: close.right, overflow: dialog.scrollWidth - dialog.clientWidth };
+      })()`);
+      assert.ok(bounds.left >= 0 && bounds.right <= bounds.viewport && bounds.close <= bounds.right && bounds.overflow <= 1, JSON.stringify({ zoom, ...bounds }));
+      assert.ok(bounds.width >= bounds.viewport - 32, JSON.stringify({ zoom, ...bounds }));
+    }
+    window.webContents.setZoomFactor(1);
     await js(`(() => {
       document.querySelector('#modal').close();
       const { start, end } = fixtureMeeting;
@@ -100,7 +128,7 @@ app.whenReady().then(async () => {
     assert.deepEqual(await js('requests'), [{ operation: 'eventConflicts', data: interval }]);
     assert.equal(await js('document.querySelector(".meeting-banner .conflict-free strong").textContent === tr("Слот свободен")'), true);
     assert.equal(await js('document.querySelector(".meeting-banner [data-action=rsvp]") === null'), true);
-    console.log('PASS: meeting previews, Office handoff, composer preview, and calendar conflicts for an unlinked invitation.');
+    console.log('PASS: meeting previews, responsive dialog, participant scrolling with and without a description, and conflicts for an unlinked invitation.');
   } finally {
     window?.destroy();
     await fs.rm(profile, { recursive: true, force: true, maxRetries: 3 }).catch(error => {

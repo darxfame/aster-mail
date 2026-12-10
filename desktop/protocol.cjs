@@ -38,11 +38,11 @@ function getItems(refs) {
   }, 'V2017_08_18');
 }
 function update(ref, field, value) {
-  if (!['IsRead', 'Flag'].includes(field)) throw new Error('Unsupported message update');
-  if (typeof value !== 'boolean') throw new Error('Invalid message value');
+  if (!['IsRead', 'Flag', 'Importance'].includes(field)) throw new Error('Unsupported message update');
+  if (field === 'Importance' ? !['High', 'Normal'].includes(value) : typeof value !== 'boolean') throw new Error('Invalid message value');
   return request('UpdateItem', {
     ItemChanges: [typed('ItemChange', { ItemId: item(ref), Updates: [typed('SetItemField', {
-      Path: property(field), Item: typed(field === 'IsRead' ? 'Message' : 'Item', { [field]: field === 'Flag' ? typed('FlagType', { FlagStatus: value ? 'Flagged' : 'NotFlagged' }) : value }),
+      Path: property(field), Item: typed(field === 'Flag' ? 'Item' : 'Message', { [field]: field === 'Flag' ? typed('FlagType', { FlagStatus: value ? 'Flagged' : 'NotFlagged' }) : value }),
     })] })],
     ConflictResolution: 'AutoResolve', MessageDisposition: 'SaveOnly', SuppressReadReceipts: true,
     SendCalendarInvitationsOrCancellations: 'SendToNone',

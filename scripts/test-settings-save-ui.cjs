@@ -56,15 +56,17 @@ app.whenReady().then(async () => {
     await js(`document.querySelector('#modal').close(); window.webCalls=[]; const originalApi=api;
       api=async (operation,data)=>{
         if(operation==='openLink'){webCalls.push(data.url);return true;}
+        if(operation==='autoReplies'){settingsCalls.push(operation);return {state:'Disabled',audience:'None',allowExternal:'All',revision:'fictional'};}
         if(operation==='saveNotifications')window.savedImageSetting=data.blockExternalImages;
         return originalApi(operation,data);
       };settingsModal()`);
     assert.equal(await js('document.querySelector("[name=blockExternalImages]").checked'), false);
     await js(`document.querySelector('#settings-tab-auto-replies').click();
-      document.querySelector('[data-owa-section=autoReplies]').click()`);
-    assert.deepEqual(await js('webCalls'), ['https://mail.example.test/owa/#path=/options/automaticreplies']);
-    assert.equal(await js('document.querySelector("#auto-replies-save").hidden'), true);
-    assert.equal(await js('settingsCalls.includes("autoReplies")'), false);
+      document.querySelector('#auto-replies-load').click()`);
+    await waitFor('!document.querySelector("#auto-replies-fields").disabled');
+    assert.deepEqual(await js('webCalls'), []);
+    assert.equal(await js('document.querySelector("#auto-replies-save").hidden'), false);
+    assert.equal(await js('settingsCalls.includes("autoReplies")'), true);
     await js(`document.querySelector('#settings-tab-notifications').click();
       document.querySelector('[name=blockExternalImages]').click(); document.querySelector('#settings-form').requestSubmit()`);
     await waitFor('!modalBusy && !document.querySelector("#modal").open');

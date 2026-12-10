@@ -18,7 +18,36 @@ function normalize(data) {
   if (result.state === 'Scheduled' && (!result.start || !result.end || result.end <= result.start)) throw new Error(tr('Сервер вернул неподдерживаемые настройки автоответов.'));
   return result;
 }
+function owaRequest(action, options) {
+  const { Header } = P.request(action, {});
+  return P.typed(`${action}Request`, { Header,
+    ...(options ? { Options: P.typed('MailboxAutoReplyConfigurationOptions', options) } : {}),
+  });
+}
+async function fetchOwaSettings(client, guard) {
+  const action = 'GetMailboxAutoReplyConfiguration';
+  let result;
+  try { result = await client.call(action, {}, { headerBody: true, actionName: `${action}Action` }); }
+  catch (error) {
+    if (error.status !== 400) throw error;
+    guard();
+    result = await client.call(action, owaRequest(action), { actionName: `${action}Action` });
+  }
+  guard();
+  const options = P.walk(result.Body, value => Object.hasOwn(value, 'AutoReplyState'))[0];
+  const state = states[options?.AutoReplyState], audience = audiences[options?.ExternalAudience];
+  const policy = options?.AllowExternalOof ?? result.Body?.AllowExternalOof;
+  const allowExternal = policy === false ? 'None' : audiences[policy] || (audiences.includes(policy) ? policy : 'All');
+  if (!state || !audience) throw new Error(tr('Сервер вернул неподдерживаемые настройки автоответов.'));
+  const start = T.exchange(options.StartTime), end = T.exchange(options.EndTime);
+  if (state === 'Scheduled' && (!start || !end || end <= start)) throw new Error(tr('Сервер вернул неподдерживаемые настройки автоответов.'));
+  return { settings: { state, audience, allowExternal, start, end,
+    internal: message(options.InternalMessage), external: message(options.ExternalMessage),
+    internalLanguage: '', externalLanguage: '',
+  } };
+}
 async function fetchSettings(client, guard) {
+  if (client.owaOnly) return fetchOwaSettings(client, guard);
   const identity = await client.identity(); guard();
   if (!identity.email || !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(identity.email)) throw new Error(tr('Не удалось определить адрес почтового ящика для автоответов.'));
   const mailbox = `<t:Mailbox><t:Address>${P.escapeXML(identity.email)}</t:Address></t:Mailbox>`;
@@ -69,7 +98,15 @@ async function save(client, input, guard = () => {}) {
     guard();
     // Consume the snapshot before writing: an uncertain result requires an explicit reload.
     client.autoRepliesSnapshot = null;
-    await client.ews('SetUserOofSettings', P.soap(`<m:SetUserOofSettingsRequest>${current.mailbox}${settingsXML(next)}</m:SetUserOofSettingsRequest>`));
+    if (client.owaOnly) {
+      const action = 'SetMailboxAutoReplyConfiguration';
+      const response = await client.call(action, owaRequest(action, {
+        AutoReplyState: states.indexOf(next.state), ExternalAudience: audiences.indexOf(next.audience),
+        InternalMessage: next.internal, ExternalMessage: next.external,
+        ...(next.start && next.end ? { StartTime: next.start, EndTime: next.end } : {}),
+      }), { actionName: `${action}Action`, retry: false, followRedirects: false });
+      if (response.Body.WasSuccessful !== true) throw new Error(`OWA ${action}: unconfirmed response`);
+    } else await client.ews('SetUserOofSettings', P.soap(`<m:SetUserOofSettingsRequest>${current.mailbox}${settingsXML(next)}</m:SetUserOofSettingsRequest>`));
     guard();
     return true;
   } finally { client.autoRepliesSaving = false; }

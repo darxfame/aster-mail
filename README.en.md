@@ -19,7 +19,7 @@ without an Aster cloud or application telemetry.
 - **Mail:** folders, search, filters, right-click actions, rich text, attachments,
   server drafts and detached editors. Encrypted local recovery restores unfinished
   messages after a crash.
-  Emptying Trash removes messages and subfolders through EWS. Recovery depends on Exchange settings.
+  Emptying Trash soft-deletes messages and subfolders. Recovery depends on Exchange settings.
 - **Colleagues:** manually group pinned colleagues into teams in the account's encrypted local profile.
 - **Calendar:** invitations, day/week/quarter views, colleague availability and common slots.
 - **Workflows:** quick replies, Exchange automatic replies, reply tracking and local mail reminders.
@@ -37,7 +37,7 @@ without an Aster cloud or application telemetry.
 | macOS | 13 Ventura or later, Apple Silicon |
 | Windows | x64 |
 | Server | Exchange with HTTPS OWA access; corporate VPN if required |
-| EWS | Required for sending, editing drafts and some other operations |
+| EWS | Off by default. Available in connection settings as a compatibility mode. [OWA support](docs/OWA-ONLY-PLAN.md) |
 | Sign-in | OWA forms and same-server NTLM; cross-domain SSO/MFA is not supported yet |
 
 1. Download the **macOS arm64 DMG** or **Windows x64 EXE** from

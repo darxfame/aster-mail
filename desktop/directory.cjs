@@ -51,6 +51,7 @@ async function search(client, query) {
     if (!unsupported || error.connectionError || client.authRejected) throw Object.assign(new Error(`${tr('Не удалось выполнить поиск в справочнике OWA:')} ${error.message}`), { connectionError: error.connectionError === true });
     owaError = error;
   }
+  if (client.owaOnly) throw new Error(`${tr('Поиск в справочнике недоступен:')} OWA: ${owaError.message}`);
   // Read-only compatibility fallback, only for an explicitly unsupported OWA operation.
   try {
     const data = await client.ews('ResolveNames', P.soap(`<m:ResolveNames ReturnFullContactData="true" SearchScope="ActiveDirectoryContacts" ContactDataShape="Default"><m:UnresolvedEntry>${P.escapeXML(query.trim())}</m:UnresolvedEntry></m:ResolveNames>`));

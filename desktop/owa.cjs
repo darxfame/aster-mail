@@ -119,7 +119,7 @@ class OWAClient {
     }
     if (action === 'GetUserAvailabilityInternal' && availability.rows(json, payload.request.Body.MailboxDataArray.length)) return json;
     if (action === 'GetOwaUserConfiguration' && !json.Body && (json.UserSessionSettings || json.SessionSettings)) return P.checkJSON({ Body: json });
-    if (['GetMailboxMessageConfiguration', 'GetInboxRule', 'NewInboxRule', 'SetInboxRule'].includes(action) && json && typeof json === 'object' && !Array.isArray(json) && !json.Body && !json.error) return P.checkJSON({ Body: json });
+    if (['GetMailboxMessageConfiguration', 'GetMailboxAutoReplyConfiguration', 'SetMailboxAutoReplyConfiguration', 'GetInboxRule', 'NewInboxRule', 'SetInboxRule', 'EnableInboxRule', 'DisableInboxRule', 'RemoveInboxRule'].includes(action) && json && typeof json === 'object' && !Array.isArray(json) && !json.Body && !json.error) return P.checkJSON({ Body: json });
     return P.checkJSON(json);
   }
   async ews(action, xml) {
@@ -239,6 +239,13 @@ class OWAClient {
       }));
       const changeKey = P.walk(current, item => item.ItemId?.Id === id)[0]?.ItemId.ChangeKey;
       if (!changeKey) throw new Error(tr('Exchange не вернул версию письма'));
+      if (this.owaOnly) {
+        const result = await this.call('UpdateItem', P.update({ id, changeKey }, data.field, data.value), { retry: false, followRedirects: false });
+        const codes = P.walk(result, item => item.ResponseCode === 'NoError');
+        if (codes.length !== 1) throw new Error('OWA UpdateItem: unconfirmed response');
+        const updated = P.walk(result, item => item.ItemId?.Id === id)[0]?.ItemId;
+        return { id, changeKey: updated?.ChangeKey || changeKey };
+      }
       const result = await this.ews('UpdateItem', P.importanceSOAP({ id, changeKey }, data.value));
       const updated = P.walk(result, item => item.ItemId?.['@_Id'] === id)[0]?.ItemId;
       return { id, changeKey: updated?.['@_ChangeKey'] || changeKey };
@@ -251,6 +258,25 @@ class OWAClient {
     if (typeof id !== 'string' || !id || id.length > 4096 || /[\x00-\x1f]/.test(id)) throw new Error('Invalid conversation ID');
     const limit = 200;
     const fields = ['item:Subject', 'item:DateTimeReceived', 'item:DateTimeSent', 'item:ParentFolderId', 'message:From'];
+    if (this.owaOnly) {
+      const result = await this.call('GetConversationItems', P.request('GetConversationItems', {
+        Conversations: [P.typed('ConversationRequestType', { ConversationId: P.item({ id }), SyncState: '' })],
+        ItemShape: P.typed('ItemResponseShape', {
+          BaseShape: 'IdOnly', BodyType: 'Text', FilterHtmlContent: true,
+          AdditionalProperties: fields.map(field => P.property(field.split(':')[1])),
+        }),
+        ShapeName: 'ItemPart', SortOrder: 'DateOrderDescending', MaxItemsToReturn: limit, FoldersToIgnore: [P.folder('drafts')],
+      }, 'V2016_06_24'), { headerBody: true, actionName: 'GetConversationItemsAction' });
+      const matches = P.walk(result, item => Array.isArray(item.ConversationNodes) && (!item.ConversationId?.Id || item.ConversationId.Id === id));
+      if (matches.length !== 1) throw new Error(tr('Exchange не вернул письма беседы.'));
+      const entries = matches[0].ConversationNodes.flatMap(node => Array.isArray(node.Items) ? node.Items : []);
+      const unique = new Map();
+      for (const item of entries) {
+        if (typeof item?.ItemId?.Id !== 'string' || item.IsDraft === true || unique.has(item.ItemId.Id)) continue;
+        unique.set(item.ItemId.Id, P.message({ ...item, ConversationId: { Id: id }, IsRead: true }));
+      }
+      return { items: [...unique.values()].slice(0, limit), limited: entries.length >= limit };
+    }
     const result = await this.ews('GetConversationItems', P.soap(`<m:GetConversationItems><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:AdditionalProperties>${fields.map(field => `<t:FieldURI FieldURI="${field}"/>`).join('')}</t:AdditionalProperties></m:ItemShape><m:FoldersToIgnore><t:DistinguishedFolderId Id="drafts"/></m:FoldersToIgnore><m:MaxItemsToReturn>${limit}</m:MaxItemsToReturn><m:SortOrder>TreeOrderDescending</m:SortOrder><m:Conversations><t:Conversation><t:ConversationId Id="${P.escapeXML(id)}"/></t:Conversation></m:Conversations></m:GetConversationItems>`));
     const nodes = P.walk(result, value => Object.hasOwn(value, 'ConversationNodes'))[0]?.ConversationNodes;
     if (nodes === undefined) throw new Error(tr('Exchange не вернул письма беседы.'));
@@ -413,7 +439,7 @@ class OWAClient {
     const json = await this.call('GetCalendarEvent', P.request('GetCalendarEvent', {
       EventIds: [eventId],
       ItemShape: P.typed('ItemResponseShape', {
-        BaseShape: 'AllProperties', BodyType: details ? 'HTML' : 'Text', MaximumBodySize: 65536,
+        BaseShape: 'AllProperties', BodyType: details ? 'HTML' : 'Text', MaximumBodySize: details ? 0 : 65536,
         ...(details ? { FilterHtmlContent: true } : {}),
       }),
     }, details ? 'V2_75' : 'V2017_08_18'), details ? { headerBody: true, actionName: 'GetCalendarEventAction' } : undefined);
@@ -432,17 +458,27 @@ class OWAClient {
     }
     if (this.owaOnly) {
       const ref = { id: data.id };
-      try { return await this.event(data, { details: true, scope }); }
+      let detail;
+      try { detail = await this.event(data, { details: true, scope }); }
       catch (error) {
         if (scope !== 'single') throw error;
-        if (data.changeKey && error.code === 'ErrorInvalidChangeKey') return this.event(ref, { details: true });
+        if (data.changeKey && error.code === 'ErrorInvalidChangeKey') return this.eventDetails({ ...data, changeKey: undefined });
         if (![404, 405, 501].includes(error.status) && !['ErrorInvalidServerVersion', 'ErrorNotImplemented'].includes(error.code)) throw error;
-        const json = await this.call('GetItem', P.getItems([ref]), { headerBody: true, actionName: 'GetMailItem' });
-        const item = P.walk(json, value => value.ItemId?.Id === ref.id && value.Start !== undefined && value.End !== undefined)[0];
+        const item = await this.owaEventItem(ref, true);
         if (!item) throw new Error(tr('Exchange не вернул карточку календаря'));
         const detail = calendarEvents.normalize(item);
         return { ...detail, ref: { id: detail.id, changeKey: detail.changeKey } };
       }
+      if (data.includeDescription && !detail.hasDescription) {
+        try {
+          const item = await this.owaEventItem({ id: detail.id });
+          if (item && (!detail.changeKey || item.ItemId.ChangeKey === detail.changeKey)) {
+            const { html, body, hasDescription } = calendarEvents.normalize(item);
+            if (hasDescription) Object.assign(detail, { html, body, hasDescription });
+          }
+        } catch { /* The calendar card is still usable if Exchange rejects the optional body read. */ }
+      }
+      return detail;
     }
     const response = await this.ews('GetItem', calendarEvents.getSOAP(data, scope));
     const o = P.walk(response, o => o.ItemId?.['@_Id'] && o.Start !== undefined)[0];
@@ -450,6 +486,10 @@ class OWAClient {
     const detail = calendarEvents.normalize(o);
     if (!detail.changeKey) throw new Error(tr('Exchange не вернул версию встречи'));
     return { ...detail, ref: { id: detail.id, changeKey: detail.changeKey } };
+  }
+  async owaEventItem(ref, requireTimes = false) {
+    const json = await this.call('GetItem', P.getItems([ref]), { headerBody: true, actionName: 'GetMailItem' });
+    return P.walk(json, item => item.ItemId?.Id === ref.id && (!requireTimes || item.Start !== undefined && item.End !== undefined))[0];
   }
   async eventConflicts(data) {
     const C = require('./meeting-conflicts.cjs');
@@ -459,14 +499,28 @@ class OWAClient {
     if (!meeting.cancelled && this.owaOnly) {
       const range = C.range(meeting);
       if (range) {
-        const view = await this.calendarView(range);
-        const entries = view.Items.filter(item => item?.ItemId?.Id);
-        const complete = view.IncludesLastItemInRange === true && entries.length === view.Items.length;
-        result = analyze(meeting, entries.map(calendarEvents.normalize), complete);
-        if (view.IncludesLastItemInRange === undefined) {
-          // Unlike GetCalendarView, FindItem can confirm whether the entire interval was returned.
-          try { result = C.normalizeOwa(await this.call('FindItem', C.owaQuery(range)), meeting, entries) || result; }
-          catch { /* Keep any conflicts found by GetCalendarView if this Exchange version rejects the check. */ }
+        let entries = [];
+        try {
+          const view = await this.calendarView(range);
+          entries = view.Items.filter(item => item?.ItemId?.Id);
+          const complete = [true, 'true'].includes(view.IncludesLastItemInRange) && entries.length === view.Items.length;
+          result = analyze(meeting, entries.map(calendarEvents.normalize), complete);
+        } catch (error) {
+          if (error.connectionError) throw error;
+        }
+        if (!result.complete) {
+          try { result = C.normalizeOwa(await this.call('FindItem', C.owaQuery(range), { headerBody: true, actionName: 'Browse_All' }), meeting, entries) || result; }
+          catch { /* Keep any overlaps from the calendar view. */ }
+        }
+        if (result.kind === 'unknown') {
+          try {
+            const { email } = await this.identity();
+            if (email) {
+              const [own] = await this.availability({ ...range, emails: email }, { browserRequest: true });
+              // Busy blocks can include the meeting being inspected. Only all-free data can attest to an empty interval.
+              if (own && !own.error && own.blocks.length === 0) result = analyze(meeting, [], true);
+            }
+          } catch { /* Leave the interval unknown when Exchange also rejects free/busy. */ }
         }
       }
     } else if (!meeting.cancelled) {
@@ -519,7 +573,7 @@ class OWAClient {
   }
   async contentImages(data, settings) {
     if (!['message', 'event'].includes(data.kind)) throw new Error(tr('Некорректный тип содержимого'));
-    const current = data.kind === 'event' ? await this.eventDetails(data.ref) : await this.message(data.ref);
+    const current = data.kind === 'event' ? await this.eventDetails({ ...data.ref, includeDescription: true }) : await this.message(data.ref);
     const images = require('./content-images.cjs');
     const allowed = images.imagePolicy(this.origin, settings, data.allowRemote === true);
     return images.load(current, id => this.mailCache.get(`image:attachment:${id}`, async () => {
@@ -555,9 +609,10 @@ class OWAClient {
     }
     return { status: sendResponse ? 'sent' : 'accepted' };
   }
-  async availability(data) {
+  async availability(data, { browserRequest = false } = {}) {
     const request = availability.query(data);
-    const response = await this.call('GetUserAvailabilityInternal', request.payload, { headerBody: true });
+    const response = await this.call('GetUserAvailabilityInternal', request.payload,
+      browserRequest ? { actionName: 'GetUserAvailabilityInternalAction' } : { headerBody: true });
     return availability.normalize(response, request);
   }
   async contacts({ query = '', offset = 0 }) {
@@ -572,7 +627,19 @@ class OWAClient {
   }
   async createContact(data) {
     const email = P.emails(data.email)[0];
-    if (!data.name?.trim() || !email) throw new Error(tr('Укажите имя и email'));
+    if (typeof data.name !== 'string' || !data.name.trim() || !email) throw new Error(tr('Укажите имя и email'));
+    if (this.owaOnly) {
+      const response = await this.call('CreateItem', P.request('CreateItem', {
+        SavedItemFolderId: P.target('contacts'),
+        Items: [P.typed('Contact', {
+          DisplayName: data.name, GivenName: data.name, CompanyName: data.company || '',
+          EmailAddresses: [{ Key: 'EmailAddress1', EmailAddress: email, RoutingType: 'SMTP' }],
+          ...(data.phone ? { PhoneNumbers: [{ Key: 'BusinessPhone', PhoneNumber: data.phone }] } : {}),
+        })],
+      }), { retry: false, followRedirects: false });
+      if (P.walk(response, item => item.ResponseCode === 'NoError').length !== 1) throw new Error('OWA CreateItem: unconfirmed contact');
+      return true;
+    }
     await this.ews('CreateItem', P.soap(`<m:CreateItem><m:SavedItemFolderId><t:DistinguishedFolderId Id="contacts"/></m:SavedItemFolderId><m:Items><t:Contact><t:DisplayName>${P.escapeXML(data.name)}</t:DisplayName><t:GivenName>${P.escapeXML(data.name)}</t:GivenName><t:CompanyName>${P.escapeXML(data.company)}</t:CompanyName><t:EmailAddresses><t:Entry Key="EmailAddress1">${P.escapeXML(email)}</t:Entry></t:EmailAddresses>${data.phone ? `<t:PhoneNumbers><t:Entry Key="BusinessPhone">${P.escapeXML(data.phone)}</t:Entry></t:PhoneNumbers>` : ''}</t:Contact></m:Items></m:CreateItem>`));
     return true;
   }
@@ -583,8 +650,19 @@ class OWAClient {
     if (saved && saved.expires > Date.now()) return saved.image;
     let image = null;
     try {
-      const result = await this.ews('GetUserPhoto', P.soap(`<m:GetUserPhoto><m:Email>${P.escapeXML(email)}</m:Email><m:SizeRequested>HR64x64</m:SizeRequested></m:GetUserPhoto>`));
-      const photo = P.walk(result, value => value.PictureData)[0];
+      let photo;
+      if (this.owaOnly) {
+        if (!this.canary) await this.authenticate();
+        const url = new URL('/owa/service.svc/s/GetPersonaPhoto', this.origin);
+        url.search = new URLSearchParams({ email, size: 'HR64x64' });
+        const response = await this.transport(url.href, { binary: true, followRedirects: false, headers: { 'X-OWA-CANARY': this.canary } });
+        if (response.status === 200 && Buffer.isBuffer(response.buffer) && response.buffer.length <= 1024 * 1024) {
+          photo = { PictureData: response.buffer.toString('base64') };
+        }
+      } else {
+        const result = await this.ews('GetUserPhoto', P.soap(`<m:GetUserPhoto><m:Email>${P.escapeXML(email)}</m:Email><m:SizeRequested>HR64x64</m:SizeRequested></m:GetUserPhoto>`));
+        photo = P.walk(result, value => value.PictureData)[0];
+      }
       if (photo) {
         const bytes = Buffer.from(photo.PictureData, 'base64');
         const type = photo.ContentType || (bytes[0] === 137 ? 'image/png' : bytes[0] === 255 ? 'image/jpeg' : bytes.toString('ascii', 0, 3) === 'GIF' ? 'image/gif' : 'image/webp');

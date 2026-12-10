@@ -17,6 +17,32 @@ function fixture() {
   client.canary = 'fictional'; client.identity = async () => ({ email: 'owner@example.com' });
   return { client, calls };
 }
+test('OWA auto-replies write scheduled options once without replacing unedited messages', async () => {
+  const calls = [];
+  const client = new OWAClient({ server: 'https://mail.example.test', useEws: false }, async (url, options) => {
+    assert.equal(new URL(url).pathname, '/owa/service.svc');
+    const action = options.headers.Action;
+    calls.push({ action, options });
+    const result = action === 'GetMailboxAutoReplyConfiguration' ? { Options: {
+      AutoReplyState: 0, ExternalAudience: 1, InternalMessage: '<p>Internal</p>', ExternalMessage: '<p>External</p>',
+    } } : { WasSuccessful: true };
+    return { status: 200, text: JSON.stringify(result) };
+  }, async () => 'fictional');
+  client.canary = 'fictional';
+  const before = await R.read(client);
+  const input = { revision: before.revision, state: 'Scheduled', audience: 'Known',
+    start: '2026-11-12T09:00:00.000Z', end: '2026-11-13T09:00:00.000Z' };
+  assert.equal(await R.save(client, input), true);
+  assert.deepEqual(calls.map(call => call.action), ['GetMailboxAutoReplyConfiguration', 'GetMailboxAutoReplyConfiguration', 'SetMailboxAutoReplyConfiguration']);
+  const request = JSON.parse(calls.at(-1).options.body);
+  assert.equal(request.Options.AutoReplyState, 2);
+  assert.equal(request.Options.ExternalAudience, 1);
+  assert.equal(request.Options.InternalMessage, '<p>Internal</p>');
+  assert.equal(request.Options.StartTime, input.start);
+  assert.equal(calls.at(-1).options.followRedirects, false);
+  await assert.rejects(R.save(client, input), /Загрузите/);
+  assert.equal(calls.length, 3);
+});
 test('OOF reads normalized UTC settings for the authenticated mailbox without writing', async () => {
   const { client, calls } = fixture();
   const value = await R.read(client);

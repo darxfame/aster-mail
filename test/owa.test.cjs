@@ -104,6 +104,51 @@ test('EWS success must contain explicit NoError; SOAP faults cannot report succe
   assert.throws(() => P.parseSOAP(soapOK().replace('NoError', 'ErrorAccessDenied')), /ErrorAccessDenied/);
   assert.throws(() => P.parseSOAP('<!DOCTYPE x><x/>'), /Invalid EWS/);
 });
+test('message importance uses the fresh item version and writes through OWA when EWS is off', async () => {
+  const { client, calls } = mock(url => ok({ ResponseCode: 'NoError',
+    Items: [{ ItemId: { Id: 'mail', ChangeKey: url.includes('action=GetItem') ? 'fresh' : 'updated' } }] }));
+  client.owaOnly = true;
+  assert.deepEqual(await client.change({ ref: { id: 'mail', changeKey: 'stale' }, field: 'Importance', value: 'High' }),
+    { id: 'mail', changeKey: 'updated' });
+  assert.deepEqual(calls.map(call => call.options.headers.Action), ['GetItem', 'UpdateItem']);
+  const { Body } = JSON.parse(calls[1].options.body);
+  assert.equal(Body.ItemChanges[0].ItemId.ChangeKey, 'fresh');
+  assert.equal(Body.ItemChanges[0].Updates[0].Path.FieldURI, 'Importance');
+  assert.equal(Body.ItemChanges[0].Updates[0].Item.Importance, 'High');
+  assert.equal(Body.SuppressReadReceipts, true);
+  assert.equal(calls[1].options.followRedirects, false);
+});
+test('full thread uses the OWA conversation action, keeps explicit fields, and de-duplicates items', async () => {
+  const message = { ItemId: { Id: 'message', ChangeKey: 'fresh' }, ParentFolderId: { Id: 'sent' },
+    DateTimeSent: '2026-10-29T10:00:00Z', Subject: 'Fictional subject', From: { EmailAddress: 'sender@example.test' } };
+  const { client, calls } = mock(() => ok({ ResponseMessages: { Items: [{
+    ResponseCode: 'NoError', Conversation: { ConversationId: { Id: 'thread' }, ConversationNodes: [{ Items: [message, message] }] },
+  }] } }));
+  client.owaOnly = true;
+  const { items, limited } = await client.conversation({ id: 'thread' });
+  assert.equal(limited, false);
+  assert.deepEqual(items.map(item => [item.id, item.subject, item.parentId, item.from.email, item.conversationId]),
+    [['message', 'Fictional subject', 'sent', 'sender@example.test', 'thread']]);
+  assert.equal(calls[0].options.headers['X-OWA-ActionName'], 'GetConversationItemsAction');
+  const { Body } = JSON.parse(decodeURIComponent(calls[0].options.headers['X-OWA-UrlPostData']));
+  assert.equal(Body.Conversations[0].ConversationId.Id, 'thread');
+  assert.ok(Body.ItemShape.AdditionalProperties.some(field => field.FieldURI === 'Subject'));
+  assert.deepEqual(Body.FoldersToIgnore.map(folder => folder.Id), ['drafts']);
+});
+test('message importance and full thread keep the EWS compatibility path', async () => {
+  const { client, calls } = mock((url, options) => {
+    if (url.includes('/owa/service.svc')) return ok({ Items: [{ ItemId: { Id: 'mail', ChangeKey: 'fresh' } }] });
+    const data = options.headers.SOAPAction.includes('/UpdateItem')
+      ? '<Items><Message><ItemId Id="mail" ChangeKey="updated"/></Message></Items>'
+      : '<ConversationNodes><ConversationNode><Items><Message><ItemId Id="mail"/><Subject>Fictional subject</Subject></Message></Items></ConversationNode></ConversationNodes>';
+    return { status: 200, text: soapOK(data) };
+  });
+  assert.deepEqual(await client.change({ ref: { id: 'mail' }, field: 'Importance', value: 'Normal' }),
+    { id: 'mail', changeKey: 'updated' });
+  assert.equal((await client.conversation({ id: 'thread' })).items[0].subject, 'Fictional subject');
+  assert.match(calls[1].options.headers.SOAPAction, /\/UpdateItem/);
+  assert.match(calls[2].options.headers.SOAPAction, /\/GetConversationItems/);
+});
 test('calendar validates time ranges and does not invite anyone for personal appointments', () => {
   const event = { title: 'Focus', start: '2026-10-29T10:00:00+03:00', end: '2026-10-29T11:00:00+03:00', body: '<&' };
   const xml = P.eventSOAP(event); assert.match(xml, /SendToNone/); assert.match(xml, /2026-10-29T07:00:00.000Z/); assert.match(xml, /&lt;&amp;/);
@@ -214,6 +259,19 @@ test('OWA calendar details fall back to GetItem only when the calendar action is
     }
   }
 });
+test('OWA meeting descriptions can be retrieved separately without replacing its calendar metadata', async () => {
+  const { client, calls } = mock(url => url.includes('action=GetCalendarEvent')
+    ? ok({ Items: [{ ItemId: { Id: 'event', ChangeKey: 'current' }, Subject: 'Fictional meeting', MyResponseType: 'Organizer', Body: { Value: '' } }] })
+    : ok({ Items: [{ ItemId: { Id: 'event', ChangeKey: 'current' }, NormalizedBody: { BodyType: 'HTML', Value: '<p>Fictional agenda</p>' } }] }));
+  client.owaOnly = true;
+  const meeting = await client.eventDetails({ id: 'event', includeDescription: true });
+  assert.equal(meeting.html, '<p>Fictional agenda</p>');
+  assert.equal(meeting.isOrganizer, true);
+  assert.equal(meeting.changeKey, 'current');
+  assert.match(calls[1].url, /action=GetItem/);
+  const request = JSON.parse(decodeURIComponent(calls[0].options.headers['X-OWA-UrlPostData']));
+  assert.equal(request.Body.ItemShape.MaximumBodySize, 0);
+});
 test('RSVP uses the current change key and sends exactly once', async () => {
   const { client, calls } = mock(url => url.includes('service.svc') ? ok({ Items: [{ ItemId: { Id: 'event', ChangeKey: 'fresh' }, Subject: 'Meeting', IsCancelled: false }] }) : { status: 200, text: soapOK() });
   assert.deepEqual(await client.respond({ ref: { id: 'event', changeKey: 'stale' }, response: 'AcceptItem' }), { status: 'sent' });
@@ -281,6 +339,19 @@ test('HTML signatures are sent as escaped HTML content for new messages and repl
     assert.match(xml, /Hello &amp; welcome/);
     assert.doesNotMatch(xml, /<b>Signature<\/b>/);
   }
+});
+test('OWA contact photos use the authenticated origin and validate the returned image', async () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=', 'base64');
+  const { client, calls } = mock(() => ({ status: 200, buffer: png }));
+  client.owaOnly = true;
+  assert.equal(await client.personPhoto({ email: 'person@example.test' }), `data:image/png;base64,${png.toString('base64')}`);
+  assert.equal(await client.personPhoto({ email: 'person@example.test' }), `data:image/png;base64,${png.toString('base64')}`);
+  assert.equal(calls.length, 1);
+  const url = new URL(calls[0].url);
+  assert.equal(url.origin, 'https://mail.example.com');
+  assert.equal(url.pathname, '/owa/service.svc/s/GetPersonaPhoto');
+  assert.equal(url.searchParams.get('email'), 'person@example.test');
+  assert.equal(calls[0].options.followRedirects, false);
 });
 test('contacts and directory search normalize separately', async () => {
   const { client } = mock((_url, options) => options.headers.SOAPAction?.includes('ResolveNames') ? { status: 200, text: soapOK('<ResolutionSet IncludesLastItemInRange="true"><Resolution><Mailbox><Name>Anna</Name><EmailAddress>a@example.com</EmailAddress><RoutingType>SMTP</RoutingType></Mailbox></Resolution></ResolutionSet>') } : ok({ ResponseMessages: { Items: [{ RootFolder: { Items: [{ ItemId: { Id: 'c1' }, DisplayName: 'Alex', EmailAddresses: [{ Value: 'alex@example.com' }] }], IncludesLastItemInRange: true } }] } }));

@@ -34,6 +34,13 @@ app.whenReady().then(async () => {
       window.aster = { invoke: async () => ({ ok:true, value }) };
       receiveUpdate(value); await updatesModal();
     })()`);
+    const footer = await window.webContents.executeJavaScript(`(() => {
+      const recovery = document.querySelector('#compose-recovery-open');
+      const updates = document.querySelector('.statusbar [data-action=updates]');
+      recovery.hidden = false;
+      return { recovery: recovery.textContent, updates: updates.textContent };
+    })()`);
+    assert.deepEqual(footer, { recovery: 'Локальные черновики', updates: '0.0.1 · Обновление' });
     await new Promise(resolve => setTimeout(resolve, 150));
     assert.equal(await window.webContents.executeJavaScript(`(() => {
       const dialog=document.querySelector('#modal'), button=dialog.querySelector('[data-update="installUpdate"]');

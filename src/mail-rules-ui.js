@@ -51,8 +51,7 @@ function setupMailRules(panel) {
   const intro = panel.querySelector('[data-rules-intro]'), toolbar = panel.querySelector('[data-rules-toolbar]');
   const saveButton = form.querySelector('[data-rule-save]');
   let items = [], folders = [], selected, pending = false, blocked = false, owa = account?.useEws === false;
-  const sections = () => owa ? ruleSections.slice(0, 2).map(([key, label, addLabel, rows]) =>
-    [key, label, addLabel, rows.filter(([id]) => ['sender', 'subject', 'folder', 'markRead'].includes(id))]) : ruleSections;
+  const sections = () => ruleSections;
   const current = () => panel.isConnected && $('#modal').open && state.account === account && state.demo === demo;
   const dirty = value => { panel.dataset.dirty = String(value); setModalDirty(value || form.querySelector('#settings-panel-auto-replies')?.dataset.dirty === 'true'); };
   const discard = () => panel.dataset.dirty !== 'true' || confirm(tr('Отменить несохранённые изменения правила?'));
@@ -110,14 +109,14 @@ function setupMailRules(panel) {
     const captions = { conditions: 'Письмо должно отвечать всем условиям', actions: 'Применяются все выбранные действия', exceptions: 'Достаточно одного исключения' };
     editor.innerHTML = heading + `<div class="rule-basics">${field('ruleName', tr('Название правила'), rule.name)}
       ${rule.id ? field('rulePriority', tr('Приоритет правила'), rule.priority, 'number') : ''}
-      ${owa ? '' : `<label class="checkbox"><input type="checkbox" name="ruleEnabled" ${rule.enabled === false ? '' : 'checked'}>${tr('Включено')}</label>`}
+      ${owa && !rule.id ? '' : `<label class="checkbox"><input type="checkbox" name="ruleEnabled" ${rule.enabled === false ? '' : 'checked'}>${tr('Включено')}</label>`}
       </div>${sections().map(([key, label, addLabel, rows]) => `<section class="rule-section" data-rule-section="${key}">
         <header><h4>${tr(label)}</h4><p class="form-note">${tr(captions[key])}</p></header>
         <div class="rule-rows">${rows.map(row => ruleRow(row, rule)).join('')}</div>
         <p class="form-note" data-rule-empty>${tr(key === 'conditions' ? 'Условия пока не добавлены' : key === 'actions' ? 'Действия пока не добавлены' : 'Исключений нет')}</p>
         <select data-rule-add aria-label="${tr(addLabel)}"><option value="">+ ${tr(addLabel)}</option>${rows.map(([id, , text]) => `<option value="${id}">${tr(text)}</option>`).join('')}</select>
       </section>`).join('')}
-      <label class="checkbox rules-stop"><input type="checkbox" name="ruleStop" ${rule.stopProcessing || owa ? 'checked' : ''}>${tr('Остановить обработку правил')}</label>
+      <label class="checkbox rules-stop"><input type="checkbox" name="ruleStop" ${rule.stopProcessing || owa && !rule.id ? 'checked' : ''}>${tr('Остановить обработку правил')}</label>
       ${rule.id ? `<div class="rules-actions rules-save-actions"><button type="button" class="secondary danger" data-rule-delete>${tr('Удалить правило')}</button></div>` : ''}`;
     form.elements.ruleName.maxLength = 100;
     editor.querySelectorAll('[data-rule-section]').forEach(updateRuleSection);

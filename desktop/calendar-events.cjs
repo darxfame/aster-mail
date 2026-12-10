@@ -5,7 +5,9 @@ const list = value => Array.isArray(value) ? value : value ? [value] : [];
 const flag = value => value === true || value === 'true';
 const id = value => value?.Id || value?.['@_Id'];
 function normalize(o) {
-  const body = o.Body || o.NormalizedBody || {}, bodyValue = body.Value ?? body['#text'] ?? '';
+  const value = body => typeof body === 'string' ? body : body?.Value ?? body?.['#text'];
+  const body = [o.Body, o.NormalizedBody, o.UniqueBody].find(body => typeof value(body) === 'string' && value(body).trim());
+  const bodyValue = value(body) || '', isHTML = (body?.BodyType || body?.['@_BodyType']) === 'HTML';
   const person = (a, role) => ({ ...P.address(a.Mailbox || a), role, response: a.ResponseType || '' });
   const attendees = (value, role) => list(value?.Attendee || value).map(a => person(a, role));
   const rawAttachments = Array.isArray(o.Attachments) ? o.Attachments : [...list(o.Attachments?.FileAttachment), ...list(o.Attachments?.ItemAttachment)];
@@ -16,7 +18,7 @@ function normalize(o) {
     ...(o.IsOrganizer !== undefined ? { isOrganizer: flag(o.IsOrganizer) } : response ? { isOrganizer: response === 'Organizer' } : {}),
     cancelled: flag(o.IsCancelled), allDay: flag(o.IsAllDayEvent), recurring: flag(o.IsRecurring) || Boolean(o.SeriesId) || ['Occurrence', 'Exception', 'RecurringMaster'].includes(o.CalendarItemType), calendarType: o.CalendarItemType || 'Single',
     recurrence: o.Recurrence || null, location: typeof o.Location === 'string' ? o.Location : o.Location?.DisplayName || '',
-    html: (body.BodyType || body['@_BodyType']) === 'HTML' ? bodyValue : '', body: (body.BodyType || body['@_BodyType']) === 'HTML' ? '' : bodyValue || o.Preview || '',
+    html: isHTML ? bodyValue : '', body: isHTML ? '' : bodyValue || o.Preview || '', hasDescription: Boolean(bodyValue),
     attendees: [...attendees(o.RequiredAttendees, 'required'), ...attendees(o.OptionalAttendees, 'optional'), ...attendees(o.Resources, 'resource')],
     attachments: rawAttachments.filter(a => id(a.AttachmentId)).map(a => ({ id: id(a.AttachmentId), name: a.Name || tr('Вложение'), size: Number(a.Size) || 0, type: a.ContentType || '', contentId: a.ContentId || '', inline: flag(a.IsInline) })),
     hasReminderSettings: o.ReminderIsSet !== undefined || o.IsReminderSet !== undefined || o.ReminderMinutesBeforeStart !== undefined,

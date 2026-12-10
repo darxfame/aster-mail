@@ -33,7 +33,7 @@ function validateAttachments(attachments, current) {
   if (!Array.isArray(attachments) || attachments.length > 100) throw new Error(tr('Слишком много вложений'));
   let size = current.attachments.reduce((total, attachment) => total + attachment.size, 0);
   for (const attachment of attachments) {
-    if (typeof attachment.name !== 'string' || !attachment.name || attachment.name.length > 500 || typeof attachment.content !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(attachment.content)) throw new Error(tr('Некорректное вложение'));
+    if (typeof attachment?.name !== 'string' || !attachment.name || attachment.name.length > 500 || typeof attachment.content !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(attachment.content)) throw new Error(tr('Некорректное вложение'));
     if (attachment.inline !== undefined && typeof attachment.inline !== 'boolean') throw new Error(tr('Некорректное inline-вложение'));
     if (attachment.inline) {
       if (typeof attachment.contentId !== 'string' || !/^[a-zA-Z0-9@._-]{1,160}$/.test(attachment.contentId)) throw new Error(tr('Некорректный Content-ID подписи'));
@@ -88,4 +88,4 @@ async function run(client, data) {
   }
 }
 
-module.exports = { run };
+module.exports = { run, validateAttachments };

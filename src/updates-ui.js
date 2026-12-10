@@ -1,4 +1,4 @@
-let updateSnapshot = { installed: '0.2.73', status: 'idle', autoCheck: true, available: null, error: '' };
+let updateSnapshot = { installed: '0.2.74', status: 'idle', autoCheck: true, available: null, error: '' };
 const promptedUpdateVersions = new Set();
 let updatePromptsReady = false;
 let updateInstallAttempt = 0, updateOpening = false, updateCheckTimer;
@@ -26,7 +26,7 @@ function updateStatus(value) {
 }
 function receiveUpdate(value) {
   updateSnapshot = value;
-  const button = document.querySelector('.statusbar .version');
+  const button = document.querySelector('.statusbar [data-action="updates"]');
   if (button) {
     button.textContent = value.available ? `${value.installed} · ${value.status === 'ready' ? tr('Установить') : tr('Обновление')}` : value.installed;
     button.classList.toggle('update-available', Boolean(value.available));

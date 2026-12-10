@@ -13,7 +13,10 @@ function fixture({ outlookRuleBlobExists = false, rejectWrite = false } = {}) {
     if (action === 'GetInboxRule') return { status: 200, text: JSON.stringify({ OutlookRuleBlobExists: outlookRuleBlobExists, InboxRules: rules }) };
     if (rejectWrite) return { status: 307, text: '' };
     if (action === 'NewInboxRule') rules.push({ ...payload.InboxRule, Identity: { RawIdentity: 'r2', DisplayName: 'r2' }, Enabled: true, Priority: 1 });
-    if (action === 'SetInboxRule') rules[0].MarkAsRead = payload.InboxRule.MarkAsRead;
+    if (action === 'SetInboxRule') Object.assign(rules.find(rule => rule.Identity.RawIdentity === payload.InboxRule.Identity.RawIdentity), payload.InboxRule);
+    if (action === 'DisableInboxRule') rules.find(rule => rule.Identity.RawIdentity === payload.Identity.RawIdentity).Enabled = false;
+    if (action === 'EnableInboxRule') rules.find(rule => rule.Identity.RawIdentity === payload.Identity.RawIdentity).Enabled = true;
+    if (action === 'RemoveInboxRule') rules.splice(rules.findIndex(rule => rule.Identity.RawIdentity === payload.Identity.RawIdentity), 1);
     return { status: 200, text: JSON.stringify({ WasSuccessful: true }) };
   }, async () => 'fake');
   client.canary = 'fake';
@@ -35,7 +38,9 @@ test('OWA creation uses browser fields, current folder identity and a verified r
 
 test('OWA updates only the read flag, refuses stale versions and protects Outlook rules', async () => {
   const { client, calls, rules } = fixture();
+  rules[0].SubjectContainsWords = ['payment'];
   const [rule] = (await client.mailRules()).items;
+  assert.equal(rule.owaMarkRead, true);
   const update = { id: rule.id, revision: rule.revision, action: 'update', changes: { markRead: false } };
   await client.changeMailRule(update);
   assert.deepEqual(calls.find(call => call.action === 'SetInboxRule').payload.InboxRule, {
@@ -43,12 +48,30 @@ test('OWA updates only the read flag, refuses stale versions and protects Outloo
   });
   assert.equal(rules[0].DeleteMessage, true);
   await assert.rejects(client.changeMailRule(update), /Правило изменилось/);
-  await assert.rejects(client.changeMailRule({ ...update, changes: { name: 'Other' } }), /браузерном OWA/);
+  const [fresh] = (await client.mailRules()).items;
+  await assert.rejects(client.changeMailRule({ ...update, revision: fresh.revision, changes: { name: 'Other' } }), /браузерном OWA/);
   assert.equal(calls.filter(call => call.action === 'SetInboxRule').length, 1);
   const protectedMailbox = fixture({ outlookRuleBlobExists: true });
   assert.equal((await protectedMailbox.client.mailRules()).items[0].editable, false);
   await assert.rejects(protectedMailbox.client.createMailRule({ name: 'Invoices', sender: 'a@example.test', markRead: true }), /клиентские правила Outlook/);
   assert.ok(protectedMailbox.calls.every(call => call.action === 'GetInboxRule'));
+});
+test('supported OWA rules can edit conditions and actions, toggle and delete with readback', async () => {
+  const { client, calls } = fixture();
+  await client.createMailRule({ name: 'Invoices', sender: 'a@example.test', body: 'payment', copyFolder: 'archive', importance: 'High' });
+  const read = async () => (await client.mailRules()).items.find(rule => rule.id === 'r2');
+  const change = async (action, changes) => client.changeMailRule({ id: 'r2', revision: (await read()).revision, action, ...(changes ? { changes } : {}) });
+  const created = await read();
+  assert.equal(created.copyFolder, 'folder-id');
+  assert.equal(created.owaMarkRead, undefined);
+  await change('update', { exceptSubject: 'receipt', markRead: true, enabled: false });
+  assert.equal((await read()).enabled, false);
+  await change('update', { enabled: true });
+  await change('delete');
+  assert.equal(await read(), undefined);
+  const writes = calls.filter(call => call.action !== 'GetInboxRule');
+  assert.deepEqual(writes.map(call => call.action), ['NewInboxRule', 'DisableInboxRule', 'SetInboxRule', 'EnableInboxRule', 'RemoveInboxRule']);
+  assert.ok(writes.every(call => !call.payload.AlwaysDeleteOutlookRulesBlob && call.followRedirects === false));
 });
 
 test('OWA rule writes never follow redirects or replay uncertain results', async () => {

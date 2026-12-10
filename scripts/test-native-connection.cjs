@@ -19,6 +19,7 @@ app.whenReady().then(async () => {
     let attachmentReads = 0;
     let ewsRequests = 0;
     let createdMeeting;
+    let autoReply = { AutoReplyState: 0, ExternalAudience: 0, InternalMessage: '<p>Automatic reply</p>', ExternalMessage: '' };
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=', 'base64');
     const inboxRules = [{ Identity: { RawIdentity: 'rule1', DisplayName: 'rule1' }, Name: 'Synthetic rule', Priority: 0, Enabled: true, MarkAsRead: false }];
     server = http.createServer(async (request, response) => {
@@ -67,7 +68,7 @@ app.whenReady().then(async () => {
           assert.equal(payload.Force, false);
           if (action === 'NewInboxRule') {
             assert.equal(payload.InboxRule.From[0].SmtpAddress, 'sender@example.test');
-            inboxRules.push({ Identity: { RawIdentity: 'rule2', DisplayName: 'rule2' }, Name: payload.InboxRule.Name, Priority: 1, Enabled: true });
+            inboxRules.push({ ...payload.InboxRule, Identity: { RawIdentity: 'rule2', DisplayName: 'rule2' }, Priority: 1, Enabled: true });
           } else {
             assert.deepEqual(payload.InboxRule, { __type: 'InboxRule:#Exchange', Identity: { RawIdentity: 'rule1', DisplayName: 'rule1' }, MarkAsRead: true });
             inboxRules[0].MarkAsRead = true;
@@ -76,6 +77,30 @@ app.whenReady().then(async () => {
         } else if (action === 'GetMailboxMessageConfiguration') {
           assert.equal(request.headers['x-owa-urlpostdata'], '%7B%7D');
           text = JSON.stringify({ SignatureText: 'Synthetic signature', AutoAddSignature: true });
+        } else if (action === 'GetMailboxAutoReplyConfiguration') {
+          assert.equal(request.headers['x-owa-urlpostdata'], '%7B%7D');
+          text = JSON.stringify({ Options: autoReply });
+        } else if (['SetMailboxAutoReplyConfiguration', 'CreateItem', 'CreateAttachment', 'SendItem', 'CreateFolder'].includes(action)) {
+          let data = '';
+          for await (const chunk of request) data += chunk;
+          const { Body, Options } = JSON.parse(data);
+          let result = { ResponseCode: 'NoError' };
+          if (action === 'SetMailboxAutoReplyConfiguration') {
+            assert.equal(Options.AutoReplyState, 1);
+            assert.equal(Options.InternalMessage, '<p>Automatic reply</p>');
+            autoReply = Options;
+          } else if (action === 'CreateItem') {
+            if (Body.Items[0].__type === 'Contact:#Exchange') {
+              assert.equal(Body.SavedItemFolderId.BaseFolderId.Id, 'contacts');
+              assert.equal(Body.Items[0].EmailAddresses[0].EmailAddress, 'contact@example.test');
+            } else if (Body.MessageDisposition === 'SaveOnly') result.Items = [{ ItemId: { Id: 'mail-draft', ChangeKey: 'draft-key' } }];
+          } else if (action === 'CreateAttachment') {
+            assert.equal(Body.ParentItemId.ChangeKey, 'draft-key');
+            assert.equal(Body.Attachments[0].Name, 'test.txt');
+            result.Attachments = [{ AttachmentId: { RootItemId: 'mail-draft', RootItemChangeKey: 'file-key' } }];
+          } else if (action === 'SendItem') assert.equal(Body.ItemIds[0].ChangeKey, 'file-key');
+          else assert.equal(Body.Folders[0].DisplayName, 'Fictional folder');
+          text = JSON.stringify(action === 'SetMailboxAutoReplyConfiguration' ? { WasSuccessful: true } : { Body: result });
         } else if (action === 'CreateCalendarEvent' || action === 'UpdateCalendarEvent') {
           let data = '';
           for await (const chunk of request) data += chunk;
@@ -110,12 +135,29 @@ app.whenReady().then(async () => {
             }
           }
           text = JSON.stringify({ Body: { ResponseMessages: { Items: [{ ResponseCode: 'NoError' }] } } });
+        } else if (action === 'GetConversationItems') {
+          assert.equal(request.headers['x-owa-actionname'], 'GetConversationItemsAction');
+          const { Body } = JSON.parse(decodeURIComponent(request.headers['x-owa-urlpostdata']));
+          assert.equal(Body.Conversations[0].ConversationId.Id, 'fictional-thread');
+          assert.equal(Body.MaxItemsToReturn, 200);
+          const Conversation = { ConversationNodes: [{ Items: [{ ItemId: { Id: 'mail', ChangeKey: 'key' },
+            Subject: 'Fictional picture', DateTimeReceived: '2026-10-29T10:00:00Z' }] }] };
+          text = JSON.stringify({ Body: { ResponseMessages: { Items: [{ ResponseCode: 'NoError', Conversation }] } } });
+        } else if (action === 'UpdateItem') {
+          let data = '';
+          for await (const chunk of request) data += chunk;
+          const { Body } = JSON.parse(data);
+          const [change] = Body.ItemChanges;
+          assert.equal(change.ItemId.Id, 'mail');
+          assert.equal(change.ItemId.ChangeKey, 'key');
+          assert.equal(change.Updates[0].Path.FieldURI, 'Importance');
+          assert.equal(change.Updates[0].Item.Importance, 'High');
+          text = JSON.stringify({ Body: { ResponseCode: 'NoError', Items: [{ ItemId: { Id: 'mail', ChangeKey: 'new-key' } }] } });
         } else if (action === 'GetCalendarView') {
           text = JSON.stringify({ Body: { Items: [] } });
         } else if (action === 'FindItem') {
-          let data = '';
-          for await (const chunk of request) data += chunk;
-          const { Body, Header } = JSON.parse(data);
+          assert.equal(request.headers['x-owa-actionname'], 'Browse_All');
+          const { Body, Header } = JSON.parse(decodeURIComponent(request.headers['x-owa-urlpostdata']));
           assert.equal(Header.TimeZoneContext.TimeZoneDefinition.Id, 'UTC');
           assert.deepEqual(Body.ParentFolderIds.map(folder => folder.Id), ['calendar']);
           assert.equal(Body.Paging.__type, 'CalendarPageView:#Exchange');
@@ -205,6 +247,17 @@ app.whenReady().then(async () => {
     await assert.rejects(owa.changeMailRule({ action: 'update', id: rule.id, revision: rule.revision, changes: { markRead: false } }), /Правило изменилось/);
     assert.equal((await owa.signature()).text, 'Synthetic signature');
     assert.equal(await owa.send({ to: 'recipient@example.test', subject: 'Fictional', body: 'Test' }), true);
+    assert.equal(await owa.send({ to: 'recipient@example.test', subject: 'With file', body: 'Test',
+      attachments: [{ name: 'test.txt', content: 'eA==' }] }), true);
+    assert.equal(await owa.createContact({ name: 'Fictional contact', email: 'contact@example.test' }), true);
+    assert.equal(await owa.folderOperation({ action: 'create', folder: 'msgfolderroot', name: 'Fictional folder' }), true);
+    const replies = require(path.join(hostRoot, 'desktop/auto-replies.cjs'));
+    const reply = await replies.read(owa);
+    assert.equal(await replies.save(owa, { revision: reply.revision, state: 'Enabled', audience: 'None' }), true);
+    assert.equal((await replies.read(owa)).state, 'Enabled');
+    assert.equal((await owa.conversation({ id: 'fictional-thread' })).items[0].subject, 'Fictional picture');
+    assert.deepEqual(await owa.change({ ref: { id: 'mail', changeKey: 'stale' }, field: 'Importance', value: 'High' }),
+      { id: 'mail', changeKey: 'new-key' });
     const images = await owa.contentImages({ kind: 'message', ref: { id: 'mail', changeKey: 'key' } });
     assert.equal(attachmentReads, 1);
     assert.equal(Object.keys(images.images).length, 2);
@@ -235,7 +288,7 @@ app.whenReady().then(async () => {
     await assert.rejects(owa.ews('GetInboxRules', ''), /EWS/);
     assert.equal(ewsRequests, ewsBeforeOwa);
     assert.equal(posts, 3);
-    console.log('PASS: native OWA-only mail, rules, signature, meeting creation and rescheduling, recurrence, reminders, conflicts and images');
+    console.log('PASS: native OWA-only mail with attachments, folders, contacts, automatic replies, rules, signature, calendar and images');
     await accountSession.closeAllConnections();
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }

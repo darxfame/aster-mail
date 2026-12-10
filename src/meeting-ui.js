@@ -191,7 +191,7 @@ async function openMeeting(summary) {
   const dialog = $('#modal'); dialog.classList.add('meeting-dialog'); dialog.dataset.meetingCard = 'true'; dialog.dataset.eventId = summary.id;
   activeMeeting = null;
   try {
-    const detail = state.demo ? demoMeeting(summary) : await api('eventDetails', ref(summary));
+    const detail = state.demo ? demoMeeting(summary) : await api('eventDetails', { ...ref(summary), includeDescription: true });
     if (request !== meetingRequest || !dialog.open || dialog.dataset.eventId !== summary.id || dialog.dataset.meetingCard !== 'true') return;
     activeMeeting = { ...summary, ...detail, origin: summary, images: {} };
     const cached = state.events.find(e => e.id === summary.id); if (cached) Object.assign(cached, { response: detail.response, isOrganizer: detail.isOrganizer, cancelled: detail.cancelled, recurring: detail.recurring });
@@ -256,7 +256,7 @@ function meetingPlainBody(e) {
 }
 async function editMeeting(invite = false) {
   const original = activeMeeting, origin = activeMeeting.origin, scope = meetingScope();
-  const detail = scope === 'series' ? state.demo ? demoMeeting(origin, scope) : await api('eventDetails', { ...ref(origin), scope }) : activeMeeting;
+  const detail = scope === 'series' ? state.demo ? demoMeeting(origin, scope) : await api('eventDetails', { ...ref(origin), scope, includeDescription: true }) : activeMeeting;
   if (activeMeeting !== original || !$('#modal').open || $('#modal').dataset.meetingCard !== 'true') return;
   const own = window.asterEvents.organizer(detail, state.account?.username || '');
   if (detail.cancelled || detail.canModify === false) throw new Error(tr('Встреча недоступна для редактирования'));

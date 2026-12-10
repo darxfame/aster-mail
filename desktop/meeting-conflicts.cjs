@@ -25,12 +25,13 @@ function normalizeOwa(response, meeting, calendarEntries) {
   if (roots.length !== 1) return null;
   const root = roots[0].RootFolder;
   if (!root) return null;
-  const items = root.Items === undefined && root.TotalItemsInView === 0 ? [] : root.Items;
+  const total = typeof root.TotalItemsInView === 'string' && /^\d+$/.test(root.TotalItemsInView) ? Number(root.TotalItemsInView) : root.TotalItemsInView;
+  const items = root.Items === undefined && total === 0 ? [] : root.Items;
   if (!Array.isArray(items)) return null;
   const entries = items.filter(item => item?.ItemId?.Id);
   const found = new Set(entries.map(item => item.ItemId.Id));
   const missing = calendarEntries.filter(item => item.ItemId.Id !== meeting.id && !found.has(item.ItemId.Id));
-  const complete = root.IncludesLastItemInRange === true && root.TotalItemsInView === items.length &&
+  const complete = [true, 'true'].includes(root.IncludesLastItemInRange) && total === items.length &&
     entries.length === items.length && entries.length < maxEntries && missing.length === 0;
   return analyze(meeting, [...entries, ...missing].map(C.normalize), complete);
 }

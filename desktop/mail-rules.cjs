@@ -145,8 +145,48 @@ function owaRuleRequest(action, fields, write = false) {
 function owaRuleFailed(data) {
   return P.walk(data.Body, value => value.WasSuccessful === false || Array.isArray(value.ErrorRecords) && value.ErrorRecords.length > 0).length > 0;
 }
+const owaFields = {
+  name: 'Name', sender: 'From', subject: 'SubjectContainsWords', body: 'BodyContainsWords',
+  exceptSubject: 'ExceptIfSubjectContainsWords', exceptBody: 'ExceptIfBodyContainsWords',
+  folder: 'MoveToFolder', copyFolder: 'CopyToFolder', importance: 'MarkImportance',
+  markRead: 'MarkAsRead', stopProcessing: 'StopProcessingRules', sentOnlyToMe: 'SentOnlyToMe',
+  hasAttachments: 'HasAttachment', exceptHasAttachments: 'ExceptIfHasAttachment',
+  exceptSentOnlyToMe: 'ExceptIfSentOnlyToMe', priority: 'Priority',
+};
+const owaRuleProperties = new Set([
+  ...Object.values(owaFields), '__type', 'Identity', 'RuleId', 'RuleIdentity', 'DisplayName', 'Description',
+  'Enabled', 'IsEnabled', 'IsNotSupported', 'InError', 'IsInError', 'SupportedByTask', 'MailboxOwnerId', 'ObjectState', 'IsValid',
+]);
+const phraseFields = ['subject', 'body', 'exceptSubject', 'exceptBody'];
+function owaValues(rule) {
+  return Object.fromEntries(Object.entries(owaFields).map(([field, key]) => {
+    const value = rule[key];
+    if (field === 'sender') return [field, (Array.isArray(value) ? value : []).map(sender => sender?.SmtpAddress).filter(Boolean).join(', ')];
+    if (phraseFields.includes(field)) return [field, (Array.isArray(value) ? value : []).join('\n')];
+    if (field === 'folder' || field === 'copyFolder') return [field, value?.RawIdentity || ''];
+    if (booleanFields.includes(field)) return [field, value === true];
+    return [field, value ?? ''];
+  }));
+}
+async function owaEdits(client, input) {
+  const folders = (input.folder || input.copyFolder) ? await client.folders({ refresh: true }) : [];
+  return Object.fromEntries(Object.entries(input).filter(([field]) => Object.hasOwn(owaFields, field)).map(([field, value]) => {
+    if (phraseFields.includes(field)) value = phrases(value).length ? phrases(value) : null;
+    if (field === 'sender') value = value ? smtpAddresses(value).map(({ EmailAddress }) => P.typed('PeopleIdentity', {
+      DisplayName: EmailAddress, SmtpAddress: EmailAddress, RoutingType: 'SMTP',
+    })) : null;
+    if (field === 'folder' || field === 'copyFolder') {
+      const folder = folders.find(entry => entry.id === value || entry.wellKnown === value);
+      if (value && !folder) throw new Error(tr('Папка назначения не найдена. Обновите список папок.'));
+      value = folder ? P.typed('Identity', { RawIdentity: folder.id, DisplayName: folder.name }) : null;
+    }
+    if (field === 'name') value = value.trim();
+    if (field === 'importance' && !value) value = null;
+    return [owaFields[field], value];
+  }));
+}
 async function readOwaRules(client) {
-  const data = await client.call('GetInboxRule', owaRuleRequest('GetInboxRule'), { headerBody: true });
+  const data = await client.call('GetInboxRule', owaRuleRequest('GetInboxRule'), { headerBody: true, actionName: 'GetInboxRuleAction' });
   const lists = P.walk(data.Body, value => [value.InboxRules, value.InboxRule, value.Rules, value.Output].some(Array.isArray));
   const unsupported = () => new Error(tr('OWA вернул неподдерживаемый список правил. Откройте правила в браузере.'));
   if (owaRuleFailed(data) || lists.length !== 1) throw unsupported();
@@ -162,7 +202,8 @@ async function readOwaRules(client) {
       ? { DisplayName: rule.Identity.DisplayName, RawIdentity: rule.Identity.RawIdentity } : null;
     const editable = Boolean(identity && !outlookRuleBlobExists && !bool(rule.IsNotSupported) && !bool(rule.InError) &&
       !bool(rule.IsInError) && rule.SupportedByTask !== false && (rule.MarkAsRead === undefined || typeof rule.MarkAsRead === 'boolean'));
-    const markRead = rule.MarkAsRead === true;
+    const values = { ...owaValues(rule), name, enabled, priority };
+    const markRead = values.markRead;
     const conditions = [
       ...describe(rule.Conditions),
       ...describe({ FromAddresses: { Address: (Array.isArray(rule.From) ? rule.From : []).map(value => ({ Name: value?.DisplayName, EmailAddress: value?.SmtpAddress })) } }).filter(entry => entry.values.length),
@@ -174,8 +215,13 @@ async function readOwaRules(client) {
       ...describe(markRead ? { MarkAsRead: true } : null),
       ...describe(rule.StopProcessingRules === true ? { StopProcessingRules: true } : null),
     ];
-    return { identity, item: { id, name, enabled, priority, editable, markRead, revision: revision(rule),
-      ...(editable ? { owaMarkRead: true } : { readOnlyReason: outlookRuleBlobExists ? 'outlook' : 'owa' }),
+    const hasUnknownFields = Object.entries(rule).some(([field, value]) => !owaRuleProperties.has(field) &&
+      !empty(value) && value !== false && !(Array.isArray(value) && !value.length));
+    let full = editable && !hasUnknownFields && (!rule.From || Array.isArray(rule.From) && rule.From.every(person =>
+      (!person.RoutingType || person.RoutingType === 'SMTP') && mailboxAddress.test(person.SmtpAddress || '')));
+    try { createSOAP(values, values.priority); } catch { full = false; }
+    return { identity, item: { ...values, id, editable, revision: revision(rule),
+      ...(full ? {} : editable ? { owaMarkRead: true } : { readOnlyReason: outlookRuleBlobExists ? 'outlook' : 'owa' }),
       internalSenders: [], details: { conditions, exceptions: describe(rule.Exceptions), actions } } };
   });
   if (new Set(rules.map(({ item }) => item.id)).size !== rules.length) throw unsupported();
@@ -191,10 +237,10 @@ async function list(client) {
   return { items: items.sort((a, b) => a.priority - b.priority), outlookRuleBlobExists };
 }
 async function writeOwaRule(client, action, fields, verify) {
-  const request = owaRuleRequest(action, { InboxRule: P.typed('InboxRule', fields) }, true);
+  const request = owaRuleRequest(action, ['NewInboxRule', 'SetInboxRule'].includes(action) ? { InboxRule: P.typed('InboxRule', fields) } : fields, true);
   if (encodeURIComponent(JSON.stringify(request)).length > 7000) throw invalidRule();
   try {
-    const result = await client.call(action, request, { headerBody: true, retry: false, followRedirects: false });
+    const result = await client.call(action, request, { headerBody: true, actionName: `${action}Action`, retry: false, followRedirects: false });
     if (owaRuleFailed(result)) throw new Error(tr('OWA отклонил изменение правила.'));
     const { rules } = await readOwaRules(client);
     if (!verify(rules)) throw new Error(tr('OWA не подтвердил изменение правила.'));
@@ -204,33 +250,39 @@ async function writeOwaRule(client, action, fields, verify) {
   }
 }
 async function createOwaRule(client, data) {
-  const supported = ['name', 'sender', 'subject', 'folder', 'markRead', 'stopProcessing', 'enabled'];
-  if (data.enabled === false || allowedChanges.some(key => !supported.includes(key) && data[key])) throw new Error(tr('Эти условия или действия можно настроить в браузерном OWA.'));
-  const input = Object.fromEntries(supported.filter(key => Object.hasOwn(data, key)).map(key => [key, data[key]]));
+  if (data.enabled === false) throw new Error(tr('Эти условия или действия можно настроить в браузерном OWA.'));
+  const input = Object.fromEntries(allowedChanges.filter(key => key !== 'priority' && Object.hasOwn(data, key)).map(key => [key, data[key]]));
   createSOAP(input, 0);
-  const from = smtpAddresses(input.sender).map(({ EmailAddress }) => P.typed('PeopleIdentity', {
-    DisplayName: EmailAddress, SmtpAddress: EmailAddress, RoutingType: 'SMTP',
-  }));
-  const subject = phrases(input.subject);
   const { rules, outlookRuleBlobExists } = await readOwaRules(client);
   if (outlookRuleBlobExists) throw new Error(tr(protectedMessages.outlook));
+  const priority = Math.max(-1, ...rules.map(({ item }) => item.priority)) + 1;
+  if (priority > 2147483647) throw invalidRule();
   const before = new Set(rules.map(({ item }) => item.id));
-  const Name = String(input.name).trim();
-  const folder = input.folder && (await client.folders({ refresh: true })).find(entry => entry.id === input.folder || entry.wellKnown === input.folder);
-  if (input.folder && !folder) throw new Error(tr('Папка назначения не найдена. Обновите список папок.'));
+  const patch = await owaEdits(client, input);
+  const expected = owaValues(patch);
+  const fields = Object.keys(input).filter(field => Object.hasOwn(owaFields, field));
   return writeOwaRule(client, 'NewInboxRule', {
-    SubjectContainsWords: subject.length ? subject : null, SentTo: null, From: from.length ? from : null,
-    ...(folder ? { MoveToFolder: P.typed('Identity', { RawIdentity: folder.id, DisplayName: folder.name }) } : {}),
-    Name, StopProcessingRules: input.stopProcessing === true, MarkAsRead: input.markRead === true,
-  }, updated => updated.filter(({ item }) => !before.has(item.id) && item.name === Name).length === 1);
+    SubjectContainsWords: null, SentTo: null, From: null, StopProcessingRules: false, MarkAsRead: false,
+    ...patch, Priority: priority,
+  }, updated => updated.filter(({ item }) => !before.has(item.id) && item.enabled &&
+    fields.every(field => item[field] === expected[field])).length === 1);
 }
 async function prepareOwaChange(client, data) {
-  if (data.action !== 'update' || Object.keys(data.changes).length !== 1 || typeof data.changes.markRead !== 'boolean' || data.removeInternalSenders?.length) throw new Error(tr('В этом режиме другие изменения правила доступны в браузерном OWA.'));
+  if (data.removeInternalSenders?.length) throw invalidRule();
   const { rules } = await readOwaRules(client);
   const current = rules.find(({ item }) => item.id === data.id);
   if (!current || current.item.revision !== data.revision) throw new Error(tr('Правило изменилось. Загрузите список заново.'));
   if (!current.item.editable) throw new Error(tr('В этом режиме другие изменения правила доступны в браузерном OWA.'));
-  return { rule: { ...current.item, markRead: data.changes.markRead }, identity: current.identity, unchanged: current.item.markRead === data.changes.markRead };
+  if (data.action === 'delete') {
+    if (current.item.owaMarkRead) throw new Error(tr('В этом режиме другие изменения правила доступны в браузерном OWA.'));
+    return { rule: current.item, identity: current.identity };
+  }
+  const changes = Object.fromEntries(Object.entries(data.changes).filter(([field, value]) => value !== current.item[field]));
+  if (current.item.owaMarkRead && Object.keys(changes).some(field => !['markRead', 'enabled'].includes(field))) throw new Error(tr('В этом режиме другие изменения правила доступны в браузерном OWA.'));
+  const rule = { ...current.item, ...changes };
+  if (!rule.owaMarkRead) createSOAP(rule, rule.priority);
+  const { enabled, ...fields } = changes;
+  return { rule, identity: current.identity, enabled, fields };
 }
 function validateChange(data) {
   if (!data || !['update', 'delete'].includes(data.action) || typeof data.id !== 'string' || !data.id || data.id.length > 16000 || /[\x00-\x1f]/.test(data.id) || !/^[a-f0-9]{64}$/.test(data.revision)) throw new Error(tr('Некорректное изменение правила'));
@@ -267,11 +319,24 @@ async function prepare(client, data) {
 }
 async function prepareChange(client, data) { return (await prepare(client, data)).rule; }
 async function changeRule(client, data) {
-  const { rule, xml, identity, unchanged } = await prepare(client, data);
+  const { rule, xml, identity, enabled, fields } = await prepare(client, data);
   if (client.owaOnly) {
-    if (unchanged) return true;
-    return writeOwaRule(client, 'SetInboxRule', { Identity: identity, MarkAsRead: data.changes.markRead }, rules =>
-      rules.some(({ item }) => item.id === rule.id && item.markRead === data.changes.markRead));
+    if (data.action === 'delete') return writeOwaRule(client, 'RemoveInboxRule', { Identity: identity }, rules => !rules.some(({ item }) => item.id === rule.id));
+    const toggle = (on, current) => writeOwaRule(client, on ? 'EnableInboxRule' : 'DisableInboxRule', { Identity: current }, rules =>
+      rules.some(({ item }) => item.id === rule.id && item.enabled === on));
+    let updatedIdentity = identity;
+    if (enabled === false) await toggle(false, identity);
+    if (Object.keys(fields).length) {
+      const patch = await owaEdits(client, fields);
+      const expected = owaValues(patch);
+      await writeOwaRule(client, 'SetInboxRule', { Identity: identity, ...patch }, rules => {
+        const updated = rules.find(({ item }) => item.id === rule.id && Object.keys(fields).every(field => item[field] === expected[field]));
+        if (updated?.identity) updatedIdentity = updated.identity;
+        return Boolean(updated);
+      });
+    }
+    if (enabled === true) await toggle(true, updatedIdentity);
+    return true;
   }
   const request = data.action === 'delete'
     ? updateSOAP(`<t:DeleteRuleOperation><t:RuleId>${P.escapeXML(rule.id)}</t:RuleId></t:DeleteRuleOperation>`)

@@ -170,3 +170,29 @@ test('absent optional synchronization folders allow custom writes; unresolved id
   await assert.rejects(failed.client.folderOperation({action:'trash',folder:'custom'}),/определить системные папки/);
   assert.equal(failed.writes.length,0);
 });
+test('OWA folder actions preserve the version, read receipts and soft-delete policy', async () => {
+  const calls = [];
+  const client = {
+    owaOnly: true, mailCache: { clear() {} },
+    folders: async () => [{ id: 'custom', systemIdentityKnown: true }],
+    call: async (action, { Body }, options) => {
+      calls.push({ action, Body, options });
+      return action === 'GetFolder' ? { Body: { Folders: [{ FolderId: { Id: 'custom', ChangeKey: 'fresh' } }] } }
+        : { Body: { ResponseCode: 'NoError' } };
+    },
+  };
+  const operate = (action, defaults = {}) => require('../desktop/folder-actions.cjs').run(client, { action, folder: 'custom', ...defaults });
+  await operate('create', { name: 'Fictional' });
+  await operate('read');
+  await assert.rejects(operate('rename', { name: 'Stale name', expectedChangeKey: 'old' }), /Папка изменилась/);
+  await operate('rename', { name: 'Renamed' });
+  await operate('trash');
+  await operate('empty', { folder: 'deleteditems' });
+  const writes = calls.filter(call => call.action !== 'GetFolder');
+  assert.deepEqual(writes.map(call => call.action), ['CreateFolder', 'MarkAllItemsAsRead', 'UpdateFolder', 'MoveFolder', 'EmptyFolder']);
+  assert.ok(writes.every(call => call.options.retry === false && call.options.followRedirects === false));
+  assert.equal(writes[1].Body.SuppressReadReceipts, true);
+  assert.equal(writes[2].Body.FolderChanges[0].FolderId.ChangeKey, 'fresh');
+  assert.equal(writes[3].Body.ToFolderId.BaseFolderId.Id, 'deleteditems');
+  assert.equal(writes[4].Body.DeleteType, 'SoftDelete');
+});

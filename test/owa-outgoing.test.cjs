@@ -41,12 +41,45 @@ test('OWA-only entry points send and edit without SOAP; redirects never replay a
   f.calls.length = 0;
   await assert.rejects(f.client.ews('GetInboxRules', ''), /требует EWS/);
   await assert.rejects(f.client.send({ ...values, meeting: {}, kind: 'forward' }), /Invalid meeting scope/);
-  await assert.rejects(f.client.send({ ...values, attachments: [{ name: 'x', content: 'eA==' }] }), /Продолжите в OWA/);
+  await assert.rejects(f.client.send({ ...values, attachments: [{ name: 'x', content: '!' }] }), /Некорректное вложение/);
   assert.deepEqual(f.calls, []);
 
   const lost = fixture(() => ({ status: 307, text: '' }), false);
   await assert.rejects(lost.client.send(values), error => error.sendOutcome && /HTTP 307/.test(error.message));
   assert.deepEqual(lost.calls.map(call => call.action), ['CreateItem']);
+});
+test('ordinary OWA mail attaches files before sending and uses the resulting draft version', async () => {
+  const file = { name: 'agenda.txt', type: 'text/plain', content: 'eA==' };
+  const attach = () => ({ status: 200, text: JSON.stringify({ Body: { ResponseCode: 'NoError',
+    Attachments: [{ AttachmentId: { RootItemId: 'draft', RootItemChangeKey: 'with-files' } }],
+  } }) });
+  for (const existing of [false, true]) {
+    const f = fixture(action => action === 'CreateAttachment' ? attach() : undefined, false);
+    if (existing) {
+      f.raw.Attachments = [{ AttachmentId: { Id: 'previous-file' }, Name: 'previous.txt', Size: 1 }];
+      f.raw.HasAttachments = true;
+      assert.equal((await f.client.editDraft({ action: 'read', ref: { id: 'draft' } })).attachments[0].id, 'previous-file');
+      f.calls.length = 0;
+      await f.client.editDraft({ ...values, action: 'send', ref: { id: 'draft', changeKey: 'fresh' }, attachments: [file] });
+    } else await f.client.send({ ...values, attachments: [file] });
+    assert.deepEqual(f.calls.map(call => call.action), existing
+      ? ['GetItem', 'UpdateItem', 'CreateAttachment', 'SendItem'] : ['CreateItem', 'CreateAttachment', 'SendItem']);
+    const [upload, send] = f.calls.slice(-2);
+    assert.equal(upload.payload.Body.ParentItemId.ChangeKey, existing ? 'updated' : 'created');
+    assert.equal(upload.payload.Body.Attachments[0].Content, file.content);
+    assert.equal(send.payload.Body.ItemIds[0].ChangeKey, 'with-files');
+  }
+  const lost = fixture(action => {
+    if (action === 'CreateAttachment') throw new Error('Fictional lost response');
+  }, false);
+  await assert.rejects(lost.client.send({ ...values, attachments: [file] }), /операция не повторялась/i);
+  assert.deepEqual(lost.calls.map(call => call.action), ['CreateItem', 'CreateAttachment']);
+  const sentWithoutReply = fixture(action => {
+    if (action === 'CreateAttachment') return attach();
+    if (action === 'SendItem') throw new Error('Fictional lost send response');
+  }, false);
+  await assert.rejects(sentWithoutReply.client.send({ ...values, attachments: [file] }), error => error.sendOutcome?.draftId === 'draft');
+  assert.deepEqual(sentWithoutReply.calls.map(call => call.action), ['CreateItem', 'CreateAttachment', 'SendItem']);
 });
 test('reply, reply-all and forward read a fresh source version and retain explicit recipient overrides', async () => {
   for (const [kind, type] of [['reply', 'ReplyToItem'], ['reply-all', 'ReplyAllToItem'], ['forward', 'ForwardItem']]) {
@@ -77,7 +110,7 @@ test('stale versions, incomplete bodies, attachments and unresolved recipients s
     await assert.rejects(outgoing.edit(f.client, { ...values, action: 'send', ref: { id: 'draft', changeKey: 'fresh' } }));
     assert.deepEqual(f.calls.map(c => c.action), ['GetItem']);
   }
-  for (const change of [{ attachments: [{ name: 'x', content: 'eA==' }] }, { bodyHtml: '<img src="cid:signature">' }, { to: 'invalid' }, { kind: 'invalid' }]) {
+  for (const change of [{ attachments: [{ name: 'x', content: '!' }] }, { attachments: [null] }, { to: 'invalid' }, { kind: 'invalid' }]) {
     const f = fixture(); await assert.rejects(outgoing.create(f.client, { ...values, ...change })); assert.equal(f.calls.length, 0);
   }
 });

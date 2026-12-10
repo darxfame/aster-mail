@@ -79,6 +79,33 @@ test('OWA checks only the account calendar for an external invitation with 500 a
   view = { ...view, IncludesLastItemInRange: true };
   assert.equal((await check()).kind, 'free');
 });
+test('OWA confirms incomplete calendar reads using browser free/busy for the owner only', async () => {
+  let merged = '00000000';
+  const calls = [];
+  const client = new OWAClient({ server: 'https://mail.example.test', username: 'owner@example.test', useEws: false }, async (url, options) => {
+    const action = options.headers.Action;
+    calls.push(action);
+    if (action === 'FindItem') assert.equal(options.headers['X-OWA-ActionName'], 'Browse_All');
+    let Body = { Items: [] };
+    if (action === 'GetUserAvailabilityInternal') {
+      assert.equal(options.headers['X-OWA-ActionName'], 'GetUserAvailabilityInternalAction');
+      assert.equal(options.headers['X-OWA-UrlPostData'], undefined);
+      const { request } = JSON.parse(options.body);
+      assert.deepEqual(request.Body.MailboxDataArray.map(person => person.Email.Address), ['owner@example.test']);
+      Body = { FreeBusyResponseArray: [{ FreeBusyView: { MergedFreeBusy: merged } }] };
+    }
+    return { status: 200, text: JSON.stringify({ Body }) };
+  }, async () => 'token');
+  client.canary = 'token';
+  client.eventDetails = async () => ({ ...meeting, attendees: Array.from({ length: 13 }, (_, i) => ({ email: `${i}@external.example.test` })) });
+  const check = () => client.eventConflicts({ ref: { id: meeting.id } });
+  assert.equal((await check()).kind, 'free');
+  assert.deepEqual(calls, ['GetCalendarView', 'FindItem', 'GetOwaUserConfiguration', 'GetUserAvailabilityInternal']);
+  for (const unchecked of ['22222222', '40000000', '0000']) {
+    merged = unchecked;
+    assert.equal((await check()).kind, 'unknown', 'Busy, NoData and partial replies do not confirm a free interval');
+  }
+});
 test('an invitation with known times needs no calendar item to check the account calendar', async () => {
   const client = new OWAClient({ server: 'https://mail.example.test', username: 'fictional' }, async () => assert.fail('Unexpected transport'), async () => 'token');
   client.eventDetails = async () => assert.fail('The invitation has no calendar item');

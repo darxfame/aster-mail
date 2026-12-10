@@ -887,7 +887,7 @@ function mountContactsPaging(list) {
 }
 function renderContacts() {
   if (state.view !== 'contacts') return;
-  $('#workspace').innerHTML = `<div class="contacts-view"><div class="page-header"><div><h1>${state.query ? tr('Люди в Exchange') : tr('Ваши контакты')}</h1><p>${state.query ? `${tr("Результаты для «")}${esc(state.query)}»` : tr('Люди, с которыми вы создаёте важное.')}</p></div><div class="contact-actions"><button class="secondary" data-action="directory">${icon('people')}${tr("Общий каталог")}</button>${state.account?.useEws === false ? `<button class="primary" data-action="open-owa" data-owa-section="contacts">${tr('Открыть контакты в OWA')}</button>` : `<button class="primary" data-action="new-contact">${icon('plus')}${tr("Новый контакт")}</button>`}</div></div><section class="colleagues-panel"><header><h2>${icon('people')}${tr("Коллеги")}</h2><span id="colleagues-count"></span><button class="secondary" type="button" data-action="new-colleague-team">${icon('plus')}${tr('Новая команда')}</button><button class="icon-button" data-action="refresh-colleagues" aria-label="${tr("Обновить занятость")}" title="${tr("Обновить занятость")}">${icon('refresh')}</button><button class="icon-button" data-action="directory" aria-label="${tr("Добавить коллег")}" title="${tr("Добавить коллег")}">${icon('plus')}</button><button class="icon-button" data-action="toggle-colleagues" aria-label="${tr("Свернуть список коллег")}" aria-expanded="true">${icon('chevron')}</button></header><div id="colleagues-list"></div><p id="colleagues-updated" class="form-note"></p></section><div class="contacts-grid">${contactCards(state.contacts)}</div>${!state.contacts.length ? tr('<p class="form-note">Добавьте личный контакт или найдите коллегу в общем каталоге Exchange.</p>') : ''}</div>`;
+  $('#workspace').innerHTML = `<div class="contacts-view"><div class="page-header"><div><h1>${state.query ? tr('Люди в Exchange') : tr('Ваши контакты')}</h1><p>${state.query ? `${tr("Результаты для «")}${esc(state.query)}»` : tr('Люди, с которыми вы создаёте важное.')}</p></div><div class="contact-actions"><button class="secondary" data-action="directory">${icon('people')}${tr("Общий каталог")}</button><button class="primary" data-action="new-contact">${icon('plus')}${tr("Новый контакт")}</button></div></div><section class="colleagues-panel"><header><h2>${icon('people')}${tr("Коллеги")}</h2><span id="colleagues-count"></span><button class="secondary" type="button" data-action="new-colleague-team">${icon('plus')}${tr('Новая команда')}</button><button class="icon-button" data-action="refresh-colleagues" aria-label="${tr("Обновить занятость")}" title="${tr("Обновить занятость")}">${icon('refresh')}</button><button class="icon-button" data-action="directory" aria-label="${tr("Добавить коллег")}" title="${tr("Добавить коллег")}">${icon('plus')}</button><button class="icon-button" data-action="toggle-colleagues" aria-label="${tr("Свернуть список коллег")}" aria-expanded="true">${icon('chevron')}</button></header><div id="colleagues-list"></div><p id="colleagues-updated" class="form-note"></p></section><div class="contacts-grid">${contactCards(state.contacts)}</div>${!state.contacts.length ? tr('<p class="form-note">Добавьте личный контакт или найдите коллегу в общем каталоге Exchange.</p>') : ''}</div>`;
   renderColleagues();
   mountContactsPaging($('.contacts-view'));
 }
@@ -929,12 +929,6 @@ async function compose(mode = 'new', contact = null, snapshot = null, options = 
     }
   }
   const useServer = source && (mode === 'new' ? source.autoAddSignature : source.autoAddSignatureOnReply);
-  if (useServer && !snapshot && !meeting && composeAccount?.useEws === false && /<img\b/i.test(source.html)) {
-    const signatureDoc = new DOMParser().parseFromString(source.html, 'text/html');
-    signatureDoc.querySelectorAll('img').forEach(image => image.remove());
-    source = { ...source, html: signatureDoc.body.innerHTML, errors: {} };
-    signatureNotice = tr('Изображения в подписи доступны при отправке через EWS или браузерный OWA.');
-  }
   const signatureText = draftMode || source ? '' : state.signature;
   if (!current()) return;
   if (draftMode && [...(m.to || []), ...(m.cc || []), ...(m.bcc || [])].some(person => !person.email)) throw new Error(tr('Черновик содержит получателя без SMTP-адреса. Откройте его в OWA, чтобы не потерять адресата.'));
@@ -958,7 +952,7 @@ async function compose(mode = 'new', contact = null, snapshot = null, options = 
     : tr('Это письмо в обсуждении встречи. Ваш статус участия не изменится.'));
   const hasHistory = !draftMode && mode !== 'new' && m;
   const attachmentNote = [
-    !meeting && composeAccount?.useEws === false ? tr('Для отправки письма с вложениями откройте браузерный OWA или подключитесь с EWS.') : tr('Вложения до 20 МБ суммарно.'),
+    tr('Вложения до 20 МБ суммарно.'),
     hasHistory && tr('Предыдущая переписка будет включена в письмо.'),
     mode === 'forward' && tr('При пересылке исходные вложения сохраняются.'),
   ].filter(Boolean).join(' ');
@@ -1137,7 +1131,7 @@ function selectSettingsTab(selected) {
   const settingsSave = form.querySelector('.settings-footer [type="submit"]');
   const ruleSave = form.querySelector('[data-rule-save]');
   if (ruleSave) ruleSave.hidden = selected.id !== 'settings-tab-rules' || ruleSave.dataset.editing !== 'true';
-  if (autoRepliesSave) autoRepliesSave.hidden = selected.id !== 'settings-tab-auto-replies' || state.account?.useEws === false;
+  if (autoRepliesSave) autoRepliesSave.hidden = selected.id !== 'settings-tab-auto-replies';
   if (settingsSave) settingsSave.hidden = ['settings-tab-auto-replies', 'settings-tab-mcp', 'settings-tab-rules'].includes(selected.id);
   for (const tab of form.querySelectorAll('[role="tab"]')) {
     const active = tab === selected;
