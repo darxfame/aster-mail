@@ -101,7 +101,7 @@ class LocalStore {
   }
   loginHint(value) {
     if (typeof value?.username !== 'string' || !value.username.trim() || value.username.length > 1024) throw new Error(tr('Укажите логин и пароль'));
-    return { server: require('../src/server.js').normalize(value.server), username: value.username.trim() };
+    return { server: require('../src/server.js').normalize(value.server), username: value.username.trim(), ...(value.useEws === true ? { useEws: true } : {}) };
   }
   loadLoginHint(guard = () => {}) {
     return this.run(async () => {
@@ -128,7 +128,8 @@ class LocalStore {
       let names;
       try { names = await fs.readdir(this.directory); }
       catch { throw new Error(markerError ? tr('Не удалось удалить локальные данные и заблокировать автовход. Проверьте права на каталог приложения и повторите сброс перед закрытием Aster.') : tr('Автовход заблокирован. Не удалось прочитать каталог приложения; повторите сброс локальных данных.')); }
-      const files = names.filter(name => ['local-data.enc', 'account.enc', 'notifications.json', 'login-hint.json', 'login-hint.enc'].includes(name) || /^(?:(?:local-data|account|login-hint)\.enc|login-hint\.json)\.[0-9a-f-]+\.tmp$/.test(name));
+      const { isRecoveryFile } = require('./draft-recovery.cjs');
+      const files = names.filter(name => isRecoveryFile(name) || ['local-data.enc', 'account.enc', 'notifications.json', 'login-hint.json', 'login-hint.enc'].includes(name) || /^(?:(?:local-data|account|login-hint)\.enc|login-hint\.json)\.[0-9a-f-]+\.tmp$/.test(name));
       const results = await Promise.allSettled(files.map(name => fs.rm(path.join(this.directory, name), { force: true })));
       if (results.some(result => result.status === 'rejected')) {
         throw new Error(markerError ? tr('Не удалось удалить локальные данные и заблокировать автовход. Проверьте права на каталог приложения и повторите сброс перед закрытием Aster.') : tr('Сессия завершена, автовход заблокирован. Не удалось удалить часть локальных данных; повторите сброс в окне подключения.'));

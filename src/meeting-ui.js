@@ -242,7 +242,8 @@ function renderMeetingBody(e) {
   if (!e.html) { target.innerHTML = `<div class="plain-body">${esc(e.body || e.preview || tr('Нет описания'))}</div>`; return; }
   window.asterRichContent.render(target, e.html, {
     dark: state.theme === 'dark', title: tr('Описание встречи'),
-    loadImages: () => e.contentImages ||= state.demo ? demoContentImages(e.html) : api('contentImages', { ref: ref(e), kind: 'event' }),
+    allowRemoteImages: state.demo ? undefined : false,
+    loadImages: allowRemote => state.demo ? (e.contentImages ||= demoContentImages(e.html)) : api('contentImages', { ref: ref(e), kind: 'event', allowRemote }),
     openLink: url => window.aster ? api('openLink', { url }).catch(showError) : toast(`${tr("Демо: ссылка")} ${url}`),
   });
 }

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const { OWAClient } = require('../desktop/owa.cjs');
 const { createTools } = require('../desktop/mcp-tools.cjs');
+const { McpAccess, normalize } = require('../desktop/mcp-access.cjs');
 const T = require('../src/time.js');
 const sessionId = 'fictional-session';
 const start = '2027-03-28T08:00:00Z', end = '2027-03-28T09:00:00Z';
@@ -23,8 +24,9 @@ function fixture() {
   }, async () => 'fictional-canary');
   active.canary = 'fictional-canary'; active.syncId = sessionId;
   active.identity = async () => ({ email: 'self@example.test' });
-  const call = createTools({ current: () => state.retired ? null : active, confirm: async context => { approvals.push(context); state.afterApproval?.(); return state.allowed; }, writing: (delta, _active, name) => writes.push([delta, name]) });
-  return { active, state, call, calls, approvals, writes };
+  const access = new McpAccess({ initial: { calendarWrite: 'allow' } });
+  const call = createTools({ access, current: () => state.retired ? null : active, confirm: async context => { approvals.push(context); state.afterApproval?.(); return state.allowed; }, writing: (delta, _active, name) => writes.push([delta, name]) });
+  return { active, access, state, call, calls, approvals, writes };
 }
 const update = changes => ({ sessionId, id: 'event', scope: 'single', expectedChangeKey: 'key', changes });
 test('meeting reads and searches use existing OWA/EWS paths without accepting invitations', async () => {
@@ -66,6 +68,14 @@ test('meeting creation skips native approval, escapes plain text and sends exact
   assert.match(xml, /Line 1\n&lt;script&gt;literal&lt;\/script&gt;/);
   assert.equal((xml.match(/<t:Attendee>/g) || []).length, 1);
   assert.deepEqual(f.writes, [[1, 'create_meeting'], [-1, 'create_meeting']]);
+});
+test('calendar confirmation shows attendees and declines before writing an invitation', async () => {
+  const f = fixture();
+  f.access.modes = normalize({ calendarWrite: 'confirm' });
+  f.state.allowed = false;
+  await assert.rejects(f.call('create_meeting', { sessionId, title: 'Planning', start, end, attendees: ['anna@example.test'] }), { code: 'cancelled' });
+  assert.equal(f.calls.length, 0);
+  assert.match(f.approvals[0].prompt.detail, /Planning[\s\S]+anna@example.test/);
 });
 test('organizer moves preserve duration, use NeverOverwrite and notify attendees', async () => {
   const f = fixture();

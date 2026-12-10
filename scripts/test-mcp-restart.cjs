@@ -5,6 +5,7 @@ const path = require('node:path');
 
 if (process.versions.electron) {
   const { app, BrowserWindow, Menu } = require('electron');
+  const { defaults } = require('../desktop/mcp-access.cjs');
   const [phase, profile] = process.argv.slice(2);
   app.setPath('userData', profile);
   require('../desktop/main.cjs');
@@ -31,9 +32,11 @@ if (process.versions.electron) {
       const enabled = phase === 'enable';
       assert.deepEqual(await invoke('setMcpEnabled', { enabled }), { ok: true, value: enabled });
       assert.equal(Menu.getApplicationMenu().getMenuItemById('aster-mcp').checked, enabled);
-      assert.deepEqual(JSON.parse(await fs.readFile(path.join(profile, 'mcp-preferences.json'), 'utf8')), { enabled });
+      if (enabled) assert.equal((await invoke('setMcpMode', { key: 'send', mode: 'confirm' })).ok, true);
+      assert.deepEqual(JSON.parse(await fs.readFile(path.join(profile, 'mcp-preferences.json'), 'utf8')), { enabled, modes: { ...defaults, send: 'confirm' } });
       if (enabled) assert.ok(JSON.parse(await fs.readFile(path.join(profile, 'mcp-connection.json'), 'utf8')).port);
     }
+    if (phase !== 'enable') assert.equal(result.value.access.find(entry => entry.key === 'send').mode, 'confirm');
     if (phase !== 'enable') await assert.rejects(fs.readFile(path.join(profile, 'mcp-connection.json')), { code: 'ENOENT' });
     app.quit();
   }).catch(error => { console.error(error); app.exit(1); });

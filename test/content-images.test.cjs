@@ -1,4 +1,29 @@
 const test = require('node:test');
+test('image permissions follow exact domain boundaries, redirect targets and the deny list', async () => {
+  const assert = require('node:assert/strict');
+  const { domains, imagePolicy, fetchContentImage } = require('../desktop/content-images.cjs');
+  const origin = 'https://mail.example.test';
+  const settings = { blockExternalImages: true, imageAllow: domains(['CDN.EXAMPLE.TEST.']), imageDeny: domains(['private.cdn.example.test']) };
+  const allowed = imagePolicy(origin, settings);
+  assert.equal(allowed('https://mail.example.test/image'), true);
+  assert.equal(allowed('https://static.mail.example.test/image'), true);
+  assert.equal(allowed('https://mail.example.test.other.test/image'), false);
+  assert.equal(allowed('https://cdn.example.test/image'), true);
+  assert.equal(allowed('http://cdn.example.test/image'), false);
+  assert.equal(imagePolicy(origin, settings, true)('https://private.cdn.example.test/image'), false);
+  assert.equal(imagePolicy(origin, settings, true)('https://other.example.test/image'), true);
+  const automatic = imagePolicy(origin, { imageDeny: settings.imageDeny });
+  assert.equal(automatic('https://other.example.test/image'), true);
+  assert.equal(automatic('http://other.example.test/image'), false);
+  assert.equal(automatic('https://private.cdn.example.test/image'), false);
+  const requested = [];
+  const redirected = fetchContentImage(`${origin}/image`, origin, { fetch: async url => {
+    requested.push(url);
+    return new Response(null, { status: 302, headers: { location: 'https://other.example.test/image' } });
+  } }, new AbortController().signal, allowed);
+  await assert.rejects(redirected, { code: 'IMAGE_BLOCKED' });
+  assert.deepEqual(requested, [`${origin}/image`]);
+});
 const assert = require('node:assert/strict');
 const I = require('../desktop/content-images.cjs');
 const image = { ContentType: 'image/png', Content: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=' };
@@ -7,11 +32,43 @@ test('image attributes decode HTML entities once, matching the reader', () => {
     'https://images.example.test/picture?first=a&second=b&quot;c',
   ]);
 });
+test('image URL parameters survive numeric ampersands and lazy-loading attributes', async () => {
+  const url = 'https://images/avatar.png?s=64&v=1787843610608';
+  for (const ampersand of ['&amp;', '&#38;', '&#x26;', '&']) {
+    const html = `<img title="a > b" src="https://images/avatar.png?s=64${ampersand}v=1787843610608" data-src="https://wrong.example.test/fallback.png">`;
+    const result = await I.load({ html, attachments: [] }, null, async target => { assert.equal(target, url); return image; }, 'https://mail.example.test');
+    assert.match(result.images[url] || result.errors[url] || '', /^data:image\/png/);
+  }
+});
+test('short corporate HTTPS image names follow the default and explicit domain policy', async () => {
+  const origin = 'https://mail.example.test';
+  const url = 'https://images/image.png';
+  const current = { html: `<img src="${url}">`, attachments: [] };
+  const remote = async target => { assert.equal(target, url); return image; };
+  const load = settings => I.load(current, null, remote, origin, { allowed: I.imagePolicy(origin, settings) });
+  assert.match((await load({})).images[url], /^data:image\/png/);
+  assert.equal((await load({ blockExternalImages: true })).blocked, true);
+  assert.match((await load({ blockExternalImages: true, imageAllow: I.domains(['IMAGES']) })).images[url], /^data:image\/png/);
+  assert.equal((await load({ imageDeny: I.domains(['images']) })).blocked, true);
+});
 test('encoded CID references resolve locally and missing CIDs never become remote requests', async () => {
   const current = { html: '<img src="cid:logo%40example.com"><img src="cid:missing">', attachments: [{ id: 'local', contentId: '<logo@example.com>', size: 8 }] };
   const result = await I.load(current, async id => { assert.equal(id, 'local'); return image; }, () => assert.fail('CID must not reach the network'), 'https://mail.example.com');
   assert.match(result.images['cid:logo%40example.com'], /^data:image\/png/);
   assert.match(result.errors['cid:missing'], /не найдено во вложениях/);
+});
+test('OWA inline links only resolve attachment IDs from the current message', async () => {
+  const origin = 'https://mail.example.test';
+  const path = '/owa/service.svc/s/GetFileAttachment';
+  const src = `${path}?id=present%2B%2F&amp;X-OWA-CANARY=stale`;
+  const missing = `${path}?id=other-mail`;
+  const current = { html: `<img src="${src}"><img src="${missing}"><img src="cid:">`, attachments: [{ id: 'present+/', size: 100 }] };
+  const result = await I.load(current, async id => { assert.equal(id, 'present+/'); return image; },
+    () => assert.fail('Attachment references must not reach the anonymous image session'), origin, { inlineOnly: true });
+  assert.match(result.images[src.replace('&amp;', '&')], /^data:image\/png/);
+  assert.match(result.errors[missing], /не найдено во вложениях/);
+  assert.match(result.errors['cid:'], /не найдено во вложениях/);
+  assert.throws(() => I.sourceURL(`${origin}${path}?id=present`, origin));
 });
 test('draft previews load only inline attachments, even after external images in the original HTML', async () => {
   const remote = Array.from({ length: 13 }, (_, index) => `<img src="https://images.example.com/${index}">`).join('');
@@ -65,6 +122,20 @@ test('known analytics beacons do not use image slots or reach the network', asyn
   const result = await I.load({ html: `<img src="${beacon}" width="1" height="1"><img src="https://it/picture.png">`, attachments: [] }, null, async url => { assert.equal(url,'https://it/picture.png'); return image; }, 'https://mail.example.com');
   assert.deepEqual(Object.keys(result.images), ['https://it/picture.png']); assert.deepEqual(result.errors,{});
   assert.deepEqual(I.sources(`<img src="https://www.google-analytics.com/g/collect">`),[]);
+});
+test('external raster images accept generic or legacy MIME headers and reject non-image responses', async () => {
+  const origin = 'https://mail.example.test';
+  const url = 'https://images/avatar.png?s=64&v=123';
+  const get = (type, bytes = Buffer.from(image.Content, 'base64')) => I.fetchContentImage(url, origin, {
+    fetch: async target => {
+      assert.equal(target, url);
+      return new Response(bytes, { headers: type ? { 'content-type': type } : {} });
+    },
+  }, new AbortController().signal);
+  for (const type of ['', 'application/octet-stream', 'image/x-png']) assert.deepEqual(await get(type), image);
+  await assert.rejects(get('text/html', '<form></form>'), /text\/html/);
+  await assert.rejects(get('application/octet-stream', '<form></form>'), /формат изображения/);
+  await assert.rejects(get('image/jpeg'), /формат изображения/);
 });
 
 test('image redirects accept HTTPS hosts, reject unsafe targets, omit cookies, and abort at logout', async () => {

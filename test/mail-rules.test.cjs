@@ -127,18 +127,21 @@ test('one rule is updated or deleted, blob preserved, stale and unsupported writ
 });
 test('MCP lists rules and gates edits/deletion with approval, fresh revisions and session guards', async () => {
   const f = fixture(); let active = f.client, allowed = false, approvals = 0;
-  const call = createTools({ current: () => active, confirm: async () => { approvals++; return allowed; } });
+  const { McpAccess, normalize } = require('../desktop/mcp-access.cjs');
+  const access = new McpAccess({ initial: { rules: 'allow' } });
+  const call = createTools({ access, current: () => active, confirm: async () => { approvals++; return allowed; } });
   const input = { sessionId: 'session', ...(await call('list_rules', { sessionId: 'session' })).items[0] };
   const ref = { sessionId: input.sessionId, id: input.id, revision: input.revision };
-  await assert.rejects(call('delete_rule', ref), /cancelled/); assert.equal(approvals, 1);
+  access.modes = normalize({ rules: 'confirm' });
+  await assert.rejects(call('delete_rule', ref), { code: 'cancelled' }); assert.equal(approvals, 1);
   assert.equal(f.calls.some(c => c.action === 'UpdateInboxRules'), false);
   allowed = true; await call('update_rule', { ...ref, changes: { enabled: false } });
   assert.match(f.calls.at(-1).xml, /<t:IsEnabled>false/);
-  const stale = createTools({ current: () => active, confirm: async () => { f.stored = { ...rule(), DisplayName: 'Elsewhere' }; return true; } });
+  const stale = createTools({ access, current: () => active, confirm: async () => { f.stored = { ...rule(), DisplayName: 'Elsewhere' }; return true; } });
   await assert.rejects(stale('delete_rule', ref), /uncertain/);
   assert.equal(f.calls.filter(c => c.action === 'UpdateInboxRules').length, 1);
   f.stored = rule();
-  const retire = createTools({ current: () => active, confirm: async () => { active = null; return true; } });
+  const retire = createTools({ access, current: () => active, confirm: async () => { active = null; return true; } });
   await assert.rejects(retire('delete_rule', ref), /session ended/);
   assert.equal(f.calls.filter(c => c.action === 'UpdateInboxRules').length, 1);
   active = f.client; f.failure = true;

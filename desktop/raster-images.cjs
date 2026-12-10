@@ -1,6 +1,13 @@
 const tr = require('../src/i18n.js').text;
 // Inspect bounded raster headers before any decoder can allocate pixel buffers.
 const maxPixels = 16_000_000, maxDecodedBytes = 128 * 1024 * 1024;
+function rasterType(bytes) {
+  if (bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) return 'image/png';
+  if (bytes[0] === 255 && bytes[1] === 216) return 'image/jpeg';
+  if (/^GIF8[79]a/.test(bytes.toString('ascii', 0, 6))) return 'image/gif';
+  if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  return '';
+}
 function dimensions(width, height, pixelLimit = maxPixels) {
   if (!width || !height || width > 8192 || height > 8192 || width * height > pixelLimit) throw new Error(tr('Изображение превышает лимит размеров или пикселей'));
   return { width, height, decodedBytes: width * height * 4 };
@@ -104,4 +111,4 @@ function inspect(attachment, pixelLimit = maxPixels) {
   dimensions(info.width, info.height, pixelLimit);
   return { ...info, dataURL: `data:${type};base64,${bytes.toString('base64')}`, compressedBytes: bytes.length };
 }
-module.exports = { inspect, metadata, maxDecodedBytes };
+module.exports = { inspect, metadata, rasterType, maxDecodedBytes };

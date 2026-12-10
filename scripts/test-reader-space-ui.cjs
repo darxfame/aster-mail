@@ -23,6 +23,10 @@ app.whenReady().then(async () => {
     await js(`(() => { const mail=structuredClone(state.messages[0]);mail.id='long-reader-fixture';mail.subject='Длинное письмо для проверки прокрутки';mail.meeting=null;mail.html=Array.from({length:1200},(_,i)=>'<p>Строка '+i+' — вымышленный текст письма для проверки чтения.</p>').join('');mail.to=Array.from({length:12},(_,i)=>({name:'Получатель '+i,email:'person'+i+'@example.test'}));mail.cc=[{name:'Копия',email:'copy@example.test'}];mail.attachments=[{id:'text',name:'notes.txt',size:12,type:'text/plain',previewText:'Fictional attachment text'}, {id:'image',name:'image.png',size:100,type:'image/png',previewUrl:'../assets/icon.png'}];state.messages.unshift(mail); })()`);
     await js("openMessage('long-reader-fixture')");
     await waitFor('Boolean(document.querySelector(".email-frame")?.contentDocument?.body?.textContent.includes("Строка 1199"))');
+    assert.equal(await js('document.querySelectorAll(".mail-attachment").length'), 2, 'Each file appears once in the attachment block');
+    assert.equal(await js('document.querySelector(".mail-attachment").getBoundingClientRect().height <= 34'), true, 'Attachment occupies one compact row');
+    assert.equal(await js('document.querySelector(".attachment-more").open'), false);
+    assert.equal(await js('document.querySelector(".attachment-rest article").getBoundingClientRect().height'), 0);
     await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(await js('(() => {const f=document.querySelector(".email-frame");return f.clientHeight>=f.contentDocument.body.scrollHeight})()'), true, 'Long mail must not have an inner vertical scrollbar');
     assert.equal(await js('document.querySelectorAll(".recipient-summary-names").length'), 0, 'Collapsed recipients show counts only');
@@ -47,7 +51,7 @@ app.whenReady().then(async () => {
     assert.equal(await js('Boolean(document.querySelector(".reader-attachment-preview"))'), false);
     assert.equal(await js('document.querySelector(".reader-scroll").scrollTop'), 240);
     assert.equal(await js('document.querySelector(".email-frame")===readerFrame'), true);
-    await js('previewMailAttachment(document.querySelector("[data-action=preview-attachment][data-id=image]"))');
+    await js('document.querySelector(".attachment-more summary").click();document.querySelector("[data-action=preview-attachment][data-id=image]").click()');
     await waitFor('Boolean(document.querySelector(".reader-attachment-body img")?.naturalWidth)');
     assert.equal(await js('document.querySelector(".reader-scroll").hidden'), true);
     const output=path.join(root,'release/reader-space-ui');await fs.mkdir(output,{recursive:true});

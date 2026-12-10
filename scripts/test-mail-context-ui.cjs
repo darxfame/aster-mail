@@ -135,6 +135,13 @@ app.whenReady().then(async () => {
     assert.equal(await js('mailSelection.has(otherId)'),true);
     await new Promise(resolve=>setTimeout(resolve,80));
     assert.equal(await js('calls.length'),3,'Uncertain mutations are never retried');
+    await js(`clearError();mailSelection.add(targetId);
+      api=async(operation,data)=>{calls.push({operation,data});return {results:data.refs.map(ref=>({id:ref.id,status:'done'}))}};void 0;`);
+    await open();
+    assert.match(await js('document.querySelector("[data-mail-context=unread]").textContent'), /\(2\)/);
+    await js('document.querySelector("[data-mail-context=unread]").click()');
+    await waitFor('!mailBatchBusy && calls.length===4');
+    assert.deepEqual(await js('calls[3].data.refs.map(ref=>ref.id).sort()'), await js('[targetId,otherId].sort()'));
     await js(`state.selected.importance='Normal';state.messages.find(m=>m.id===selectedBefore).importance='Normal';
       window.importanceWrites=[];
       api=async(operation,data)=>{

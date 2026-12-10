@@ -5,25 +5,27 @@ const path = require('node:path');
 const os = require('node:os');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
+const mcpPermissions = require('../desktop/mcp-access.cjs');
 
 async function fixture(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'aster-mcp-preferences-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const source = await fs.readFile(path.join(__dirname, '../desktop/main.cjs'), 'utf8');
   const prompts = [];
-  let starts = 0, closes = 0, failStart = false;
+  let starts = 0, closes = 0, failStart = false, response = 0;
   const create = () => {
     const context = vm.createContext({ fs, path, crypto, tr: value => value,
       app: { getPath: () => directory, getVersion: () => 'fixture' },
-      dialog: { showMessageBox: async (...args) => { prompts.push(args.at(-1)); } },
+      dialog: { showMessageBox: async (...args) => { prompts.push(args.at(-1)); return { response }; } },
       Menu: { getApplicationMenu: () => null }, window: null, mcpEnabled: false, mcpChanging: false, mcpBridge: null,
       mcpHost: () => ({}),
+      mcpPermissions, mcpAccess: new mcpPermissions.McpAccess(),
       require: () => ({ start: async () => { starts++; if (failStart) throw new Error('Fixture failure'); return { close: async () => { closes++; } }; } }),
     });
     vm.runInContext(source.slice(source.indexOf('async function loadMcpEnabled('), source.indexOf('const { normalizeServer }')), context);
     return context;
   };
-  return { directory, create, prompts, starts: () => starts, closes: () => closes, failStart: () => { failStart = true; } };
+  return { directory, create, prompts, approve: () => { response = 1; }, starts: () => starts, closes: () => closes, failStart: () => { failStart = true; } };
 }
 
 test('MCP defaults off and keeps explicit enable/disable across host instances', async t => {
@@ -31,7 +33,7 @@ test('MCP defaults off and keeps explicit enable/disable across host instances',
   assert.equal(await first.loadMcpEnabled(), false);
   await first.setMcpEnabled(true);
   assert.equal(first.mcpEnabled, true);
-  assert.deepEqual(JSON.parse(await fs.readFile(path.join(f.directory, 'mcp-preferences.json'), 'utf8')), { enabled: true });
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(f.directory, 'mcp-preferences.json'), 'utf8')), { enabled: true, modes: mcpPermissions.defaults });
   const restarted = f.create();
   assert.equal(await restarted.loadMcpEnabled(), true);
   await restarted.setMcpEnabled(true);
@@ -67,6 +69,25 @@ test('invalid MCP preference never enables access and write failures leave the p
   assert.equal(context.mcpBridge, null);
   assert.equal(f.closes(), 1);
   assert.equal(f.prompts.length, 2);
-  assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), { enabled: true });
+  assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), { enabled: true, modes: mcpPermissions.defaults });
   assert.deepEqual(await fs.readdir(f.directory), ['mcp-preferences.json']);
+});
+test('legacy grants migrate to read-only and unrestricted sending changes only after the warning is accepted', async t => {
+  const f = await fixture(t), context = f.create(), file = path.join(f.directory, 'mcp-preferences.json');
+  await fs.writeFile(file, '{"enabled":true}');
+  assert.equal(await context.loadMcpEnabled(), true);
+  assert.equal(context.mcpAccess.modes.mailRead, 'allow');
+  assert.equal(context.mcpAccess.modes.send, 'deny');
+  await context.setMcpEnabled(true);
+  await context.setMcpMode('send', 'confirm');
+  assert.equal(f.prompts.length, 0);
+  await context.setMcpMode('send', 'allow');
+  assert.equal(f.prompts[0].type, 'warning');
+  assert.equal(context.mcpAccess.modes.send, 'confirm');
+  f.approve();
+  await context.setMcpMode('send', 'allow');
+  const restarted = f.create();
+  assert.equal(await restarted.loadMcpEnabled(), true);
+  assert.equal(restarted.mcpAccess.modes.send, 'allow');
+  assert.equal(restarted.mcpAccess.modes.mailWrite, 'deny');
 });

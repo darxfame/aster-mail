@@ -97,6 +97,8 @@ function message(o) {
     id: o.ItemId.Id, ...(typeof o.ConversationId?.Id === 'string' && o.ConversationId.Id ? { conversationId: o.ConversationId.Id } : {}), parentId: o.ParentFolderId?.Id || '', changeKey: o.ItemId.ChangeKey, subject: o.Subject || tr('(Без темы)'),
     from: address(o.From || o.Sender), to: (o.ToRecipients || []).map(address), cc: (o.CcRecipients || []).map(address), bcc: (o.BccRecipients || []).map(address), isDraft: o.IsDraft === true,
     date: T.exchange(o.DateTimeReceived || o.DateTimeSent), preview: mailPreview(body.Value || o.Preview, Boolean(body.Value && body.BodyType !== 'Text')), read: Boolean(o.IsRead),
+    ...(o.DateTimeSent ? { sentAt: T.exchange(o.DateTimeSent) } : {}),
+    ...(typeof o.InternetMessageId === 'string' && o.InternetMessageId.length <= 1000 ? { internetMessageId: o.InternetMessageId } : {}),
     importance: o.Importance || 'Normal', flagged: o.Flag?.FlagStatus === 'Flagged', hasAttachments: Boolean(o.HasAttachments),
     html: body.BodyType === 'Text' ? null : body.Value || '', text: body.BodyType === 'Text' ? body.Value : '',
     attachments: (o.Attachments || []).filter(a => a.AttachmentId).map(a => ({ id: a.AttachmentId.Id, name: a.Name, size: a.Size, type: a.ContentType || '', contentId: a.ContentId || '', inline: Boolean(a.IsInline) })),
@@ -134,6 +136,13 @@ function signatureFromConfiguration(data) {
   const lines = value => String(value || '').replace(/&#(?:x0*d|0*13);/gi, '\r').replace(/&#(?:x0*a|0*10);/gi, '\n').replace(/\r\n?/g, '\n');
   return { html: lines(options.signaturehtml), text: lines(options.signaturetext), autoAddSignature: flag('autoaddsignature'), autoAddSignatureOnReply: flag('autoaddsignatureonreply') };
 }
+function signatureFromOwa(data) {
+  const options = walk(data?.Body, value => typeof value.SignatureHtml === 'string' || typeof value.SignatureText === 'string');
+  if (options.length !== 1) throw new Error(tr('В настройках OWA не найдена подпись. Проверьте подпись в веб-интерфейсе Exchange.'));
+  const { SignatureHtml, SignatureText, AutoAddSignature, AutoAddSignatureOnReply } = options[0];
+  return { html: typeof SignatureHtml === 'string' ? SignatureHtml : '', text: typeof SignatureText === 'string' ? SignatureText : '',
+    autoAddSignature: AutoAddSignature === true, autoAddSignatureOnReply: AutoAddSignatureOnReply === true };
+}
 function emails(value) {
   if (typeof value !== 'string' || value.length > 10000) throw new Error('Invalid recipients');
   const result = value.split(/[,;\n]/).map(s => s.trim()).filter(Boolean);
@@ -162,4 +171,4 @@ function eventSOAP(data) {
 }
 const normalizeServer = require('../src/server.js').normalize;
 
-module.exports = { contact, typed, folder, synchronizationFolders, item, target, property, request, paging, findItems, getItems, update, importanceSOAP, walk, checkJSON, address, message, meetingTimeProposal, decodeHTMLAttribute, escapeXML, soap, parseSOAP, signatureFromConfiguration, emails, sendSOAP, eventSOAP, normalizeServer, mailPreview };
+module.exports = { contact, typed, folder, synchronizationFolders, item, target, property, request, paging, findItems, getItems, update, importanceSOAP, walk, checkJSON, address, message, meetingTimeProposal, decodeHTMLAttribute, escapeXML, soap, parseSOAP, signatureFromConfiguration, signatureFromOwa, emails, sendSOAP, eventSOAP, normalizeServer, mailPreview };

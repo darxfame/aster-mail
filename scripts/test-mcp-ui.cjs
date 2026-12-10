@@ -1,5 +1,5 @@
 // Real Electron host and independent Node stdio harness; fictional UI data only.
-const { app, BrowserWindow, Menu, clipboard, ipcMain, MessageChannelMain } = require('electron');
+const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, MessageChannelMain } = require('electron');
 const assert = require('node:assert/strict');
 const javascriptLiteral = require('./javascript-literal.cjs');
 const fs = require('node:fs/promises');
@@ -8,6 +8,15 @@ const { spawn } = require('node:child_process');
 const vm = require('node:vm');
 const profile = require('node:fs').mkdtempSync(path.join(require('node:os').tmpdir(), 'aster-mcp-native-'));
 app.setPath('userData', profile);
+let warningChoice = 0;
+const dialogs = [];
+const showMessageBox = dialog.showMessageBox.bind(dialog);
+dialog.showMessageBox = (...args) => {
+  const options = args.at(-1);
+  if (options.type !== 'warning' && options.message !== 'Журнал MCP') return showMessageBox(...args);
+  dialogs.push(options);
+  return Promise.resolve({ response: options.type === 'warning' ? warningChoice : 0 });
+};
 // Hold the renderer's first boot request while exercising the real menu/IPC.
 let releaseBoot, bootBlocked = false;
 const bootGate = new Promise(resolve => { releaseBoot = resolve; });
@@ -60,11 +69,21 @@ app.whenReady().then(async () => {
   await waitFor(async () => { try { return Boolean(JSON.parse(await fs.readFile(path.join(profile, 'mcp-connection.json'), 'utf8')).port); } catch { return false; } });
   // The descriptor is published before bridge startup and menu updates finish.
   await waitFor(() => js("window.aster.invoke('mcpState').then(result => result.ok && result.value.enabled && !result.value.changing)"));
-  const menu = Menu.getApplicationMenu().items.find(item => item.label === 'MCP');
-  menu.submenu.items[1].click();
+  const menu = Menu.getApplicationMenu();
+  menu.getMenuItemById('aster-mcp-copy').click();
   const config = JSON.parse(await clipboard.readText()).mcpServers['aster-mail'];
   assert.equal(config.command, 'node'); assert.deepEqual(config.args, [path.join(profile, 'mcp-stdio.cjs')]);
   assert.equal(item.checked, true);
+  assert.equal(menu.getMenuItemById('aster-mcp-send-deny').checked, true);
+  menu.getMenuItemById('aster-mcp-send-allow').click();
+  await waitFor(() => dialogs.length === 1 && menu.getMenuItemById('aster-mcp-send-deny').checked);
+  assert.equal(dialogs[0].defaultId, 0);
+  await js("window.aster.invoke('setMcpMode',{key:'send',mode:'confirm'})");
+  assert.equal(menu.getMenuItemById('aster-mcp-send-confirm').checked, true);
+  warningChoice = 1;
+  menu.getMenuItemById('aster-mcp-send-allow').click();
+  await waitFor(() => menu.getMenuItemById('aster-mcp-send-allow').checked && dialogs.length === 2);
+  assert.equal((await js("window.aster.invoke('mcpState')")).value.access.find(({ key }) => key === 'send').mode, 'allow');
   await waitFor(() => js('!document.querySelector("[data-action=mcp-copy]").disabled'));
   clipboard.writeText('fictional-before-copy');
   await js('document.querySelector("[data-action=mcp-copy]").click()');
@@ -119,9 +138,14 @@ app.whenReady().then(async () => {
   assert.equal(exposed.length, 61);
   for (const name of ['list_meetings', 'search_meetings', 'read_meeting', 'get_availability', 'find_meeting_slots', 'create_meeting', 'update_meeting']) assert.ok(exposed.some(tool => tool.name === name));
   assert.deepEqual(JSON.parse((await request('tools/call', { name: 'get_account', arguments: {} })).result.content[0].text), { connected: false, sessionId: null });
+  assert.equal((await request('tools/call', { name: 'get_client_settings', arguments: {} })).result.isError, true);
+  await js("window.aster.invoke('setMcpMode',{key:'client',mode:'allow'})");
   const settings = (await request('tools/call', { name: 'get_client_settings', arguments: {} })).result;
   assert.equal(settings.isError, false); assert.ok(JSON.parse(settings.content[0].text).notifications);
   assert.equal(JSON.stringify(settings).includes('password'), false);
+  menu.getMenuItemById('aster-mcp-journal').click();
+  assert.match(dialogs.at(-1).detail, /get_account/);
+  assert.match(dialogs.at(-1).detail, /get_client_settings/);
   assert.equal((await request('tools/call', { name: 'read_meeting', arguments: { sessionId: 'retired', id: 'fictional' } })).result.isError, true);
   await js('document.querySelector("[data-action=demo]").click()');
   await waitFor(() => js('Boolean(document.querySelector(".message-open"))'));

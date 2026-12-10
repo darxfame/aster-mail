@@ -14,7 +14,7 @@ async function fixture(t, fetch, options = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'aster-updates-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const opened = [], changes = [];
-  const updater = new Updates({ directory, installed: '0.1.8', platform: 'darwin', arch: 'arm64', fetch: fetch || (async url => url === apiURL ? new Response(JSON.stringify(release())) : new Response(payload)), changed: value => changes.push(value), open: async file => { opened.push(file); return ''; }, retryDelays: [0, 0], ...options });
+  const updater = new Updates({ directory, installed: '0.1.8', platform: 'darwin', arch: 'arm64', fetch: fetch || (async url => url === apiURL ? new Response(JSON.stringify(release())) : new Response(payload)), changed: value => changes.push(value), open: async file => { opened.push(file); return ''; }, retryDelays: [0, 0], manifestKeys: null, ...options });
   await updater.initialize();
   return { updater, directory, opened, changes };
 }
@@ -25,6 +25,39 @@ test('stable numeric versions never downgrade or accept prereleases', () => {
   assert.equal(newer('0.1.7', '0.1.8'), false);
   for (const value of ['0.1.9-beta.1', '01.2.3', '1.2', '1.2.3/../../', '99999999999999999999.1.1']) assert.throws(() => newer(value, '0.1.8'));
   assert.equal(releaseInfo(release('0.1.8'), '0.1.9', 'darwin', 'arm64'), null);
+});
+test('a signed release binds its version, deadline and installer bytes to a trusted key', async t => {
+  const manifests = require('../desktop/update-manifest.cjs');
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
+  const otherKey = crypto.generateKeyPairSync('ed25519').publicKey;
+  const githubRelease = release('0.1.9', 'windows-x64.exe');
+  const metadata = { schema: 1, version: '0.1.9', expiresAt: Date.now() + 60000,
+    assets: manifests.targets.map(target => ({ name: `Aster-Mail-0.1.9-${target}`, size: payload.length, sha256: githubRelease.assets[0].digest.slice(7) })) };
+  function sign(value) {
+    const bytes = Buffer.from(JSON.stringify(value));
+    return { payload: bytes.toString('base64'), signature: crypto.sign(null, bytes, privateKey).toString('base64') };
+  }
+  const proof = sign(metadata);
+  let envelope = proof;
+  let installer = Buffer.from(payload).fill(0);
+  const { updater, opened } = await fixture(t, async url => new Response(url === apiURL ? JSON.stringify(githubRelease) :
+    url.endsWith(manifests.name) ? JSON.stringify(envelope) : installer), {
+    platform: 'win32', arch: 'x64', manifestKeys: [otherKey, publicKey],
+  });
+  envelope = { ...proof, payload: sign({ ...metadata, expiresAt: metadata.expiresAt + 1 }).payload };
+  assert.match((await updater.check()).error, /подпись/);
+  envelope = sign({ ...metadata, expiresAt: Date.now() - 1 });
+  assert.match((await updater.check()).error, /истёк/);
+  envelope = sign({ ...metadata, version: '0.1.7', assets: metadata.assets.map(asset => ({ ...asset, name: asset.name.replace('0.1.9', '0.1.7') })) });
+  assert.match((await updater.check()).error, /не совпадает/);
+  envelope = proof;
+  assert.equal((await updater.check()).status, 'available');
+  assert.match((await updater.download()).error, /SHA-256/);
+  assert.equal(opened.length, 0);
+  installer = payload;
+  assert.equal((await updater.download()).status, 'ready');
+  await updater.openInstaller();
+  assert.equal(opened.length, 1);
 });
 test('only exact public installer names, repository, stable version and digest accepted', () => {
   assert.equal(releaseInfo(release(), '0.1.8', 'darwin', 'arm64').version, '0.1.9');

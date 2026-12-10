@@ -78,7 +78,7 @@ app.whenReady().then(async () => {
     assert.equal(await js('document.querySelector("[data-rules-editor]").disabled'), true);
     assert.match(await js('document.querySelector("[data-rules-editor] .form-note").textContent'), /клиентские правила Outlook/);
     await js('document.querySelector("[data-rules-owa]").click()');
-    assert.equal(await js('rulesCalls.find(call => call.operation === "openLink").data.url'), 'https://mail.example.test/owa/');
+    assert.equal(await js('rulesCalls.find(call => call.operation === "openLink").data.url'), 'https://mail.example.test/owa/#path=/options/inboxrules');
 
     assert.equal(await js('document.querySelector(".rule-details").textContent.includes("<safe>") && !document.querySelector(".rule-details safe")'), true);
     await openRule(0);
@@ -154,6 +154,41 @@ app.whenReady().then(async () => {
       const panel = document.querySelector('#settings-panel-rules');
       return panel.scrollWidth <= panel.clientWidth + 1;
     })()`), true, 'Rule editor fits in a narrow zoomed window');
+    await js(`(() => {
+      const request = api;
+      api = (operation, data) => operation === 'mailRules'
+        ? Promise.resolve({ readOnly: true, items: [{ id: 'readonly', name: 'OWA rule', priority: 1, enabled: true, editable: false, readOnlyReason: 'owa' }] })
+        : request(operation, data);
+      document.querySelector('[data-rules-load]').click();
+    })()`);
+    await waitFor('!document.querySelector("[data-rules-load]").disabled');
+    assert.equal(await js('document.querySelector("[data-rules-new]").disabled'), true);
+    await openRule(0);
+    assert.match(await js('document.querySelector("[data-rules-editor]").textContent'), /изменяйте правила в браузерном OWA/);
+    assert.equal(await js('document.querySelector("[data-rule-save]").disabled'), true);
+    await js(`(() => {
+      const request = api;
+      let markRead = true;
+      api = async (operation, data) => {
+        if (operation === 'mailRules') return { owa: true, items: [{ id: 'partial', name: 'OWA rule', priority: 1, enabled: true, editable: true, owaMarkRead: true, markRead, revision: 'r' }] };
+        if (operation === 'changeMailRule') { rulesCalls.push({ operation, data }); markRead = data.changes.markRead; return true; }
+        return request(operation, data);
+      };
+      document.querySelector('[data-rules-load]').click();
+    })()`);
+    await waitFor('!document.querySelector("[data-rules-load]").disabled');
+    assert.equal(await js('document.querySelector("[data-rules-new]").disabled'), false);
+    await openRule(0);
+    assert.equal(await js('document.querySelector("[data-rule-delete]")'), null);
+    await js('document.querySelector("[name=ruleMarkRead]").click(); document.querySelector("[data-rule-save]").click()');
+    await waitFor('!modalBusy && !document.querySelector("[data-rules-load]").disabled');
+    assert.deepEqual(await js('rulesCalls.filter(c => c.operation === "changeMailRule").at(-1).data.changes'), { markRead: false });
+    await openRule(0);
+    assert.equal(await js('document.querySelector("[name=ruleMarkRead]").checked'), false);
+    await js(`document.querySelector('#modal').close(); state.account.useEws = false; ruleAfterMove(state.selected, 'target');`);
+    assert.equal(await js('Boolean(document.querySelector("#mail-rule-form"))'), true);
+    await js(`document.querySelector('#modal [data-owa-section=rules]').click()`);
+    assert.equal(await js('rulesCalls.filter(call => call.operation === "openLink").at(-1).data.url'), 'https://mail.example.test/owa/#path=/options/inboxrules');
     console.log('PASS: explicit rules settings, safe text, edit/toggle/delete, protected rules, uncertain write lock, reader preserved.');
   } finally { window?.destroy(); await fs.rm(profile, { recursive: true, force: true, maxRetries: 3 }); }
 }).then(() => app.exit(0), error => { console.error(error); app.exit(1); });

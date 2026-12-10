@@ -22,7 +22,9 @@ app.whenReady().then(async () => {
     })()`);
     await window.loadFile(path.join(root, 'src/index.html'));
     await js('document.querySelector("[data-action=demo]").click()');
+    const attachmentNote = () => js('document.querySelector("#picked-files + .form-note").textContent');
     await js('compose()');
+    assert.equal(await attachmentNote(), 'Вложения до 20 МБ суммарно.');
     assert.equal(await js('document.querySelectorAll(".compose-participants .meeting-participant-field").length'), 3);
     assert.equal(await js('document.querySelector("#recipient-field-cc").hidden && document.querySelector("#recipient-field-bcc").hidden'), true);
     assert.equal(await js('document.querySelector("[data-participant-target=to]").getClientRects().length > 0'), true);
@@ -163,6 +165,7 @@ app.whenReady().then(async () => {
     }
     // Reply/forward keep their existing recipient contracts.
     await js(`window.aster=undefined;api=originalApi;setModalDirty(false);document.querySelector('#modal').close();state.selected=window.asterDemo.messages.find(message=>message.folder==='inbox'&&!message.meeting);compose('reply-all')`);
+    assert.equal(await attachmentNote(), 'Вложения до 20 МБ суммарно. Предыдущая переписка будет включена в письмо.');
     assert.equal(await js('document.querySelector("#compose-form").elements.bcc.value'), '');
     assert.equal(await js('Boolean(document.querySelector("#compose-form").elements.to.value)'), true);
     window.setSize(560, 640);
@@ -199,6 +202,7 @@ app.whenReady().then(async () => {
     await fs.writeFile(path.join(output, 'reply-with-copy.png'), (await window.webContents.capturePage()).toPNG());
     console.log(`PASS: 22 recipients occupy ${Math.round(header.height)}px and leave ${Math.round(header.visibleEditor)}px of the editor visible at 560×640.`);
     await js(`setModalDirty(false);document.querySelector('#modal').close();compose('forward')`);
+    assert.equal(await attachmentNote(), 'Вложения до 20 МБ суммарно. Предыдущая переписка будет включена в письмо. При пересылке исходные вложения сохраняются.');
     assert.equal(await js('document.querySelector("#compose-form").elements.to.value'), '');
     await js(`setModalDirty(false);document.querySelector('#modal').close();compose('new')`);
     assert.equal(await js('document.querySelector("[data-participant-target=to]").getClientRects().length > 0'), true);

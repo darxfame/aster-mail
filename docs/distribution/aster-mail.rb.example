@@ -1,0 +1,16 @@
+cask "aster-mail" do
+  arch arm: "arm64"
+
+  version "<VERSION>"
+  sha256 "<VERIFIED MACOS DMG SHA256>"
+
+  url "https://github.com/darxfame/aster-mail/releases/download/v#{version}/Aster-Mail-#{version}-mac-#{arch}.dmg"
+  name "Aster Mail"
+  desc "Desktop client for Exchange OWA"
+  homepage "https://github.com/darxfame/aster-mail"
+
+  depends_on arch: :arm64
+  depends_on macos: ">= :ventura"
+
+  app "Aster Mail.app"
+end

@@ -1,4 +1,3 @@
-// Candidate JSON contracts, exercised only by fixtures until verified on the target Exchange.
 const tr = require('../src/i18n.js').text;
 const P = require('./protocol.cjs');
 const kinds = { new: 'Message', reply: 'ReplyToItem', 'reply-all': 'ReplyAllToItem', forward: 'ForwardItem' };
@@ -11,7 +10,7 @@ function fields(data, send) {
   if (typeof data.subject !== 'string' || data.subject.length > 100000 || typeof data.body !== 'string' || data.body.length > 10000000 || data.bodyHtml !== undefined && (typeof data.bodyHtml !== 'string' || data.bodyHtml.length > 10000000)) throw new Error('Invalid message body');
   const to = P.emails(data.to || ''), cc = P.emails(data.cc || ''), bcc = P.emails(data.bcc || '');
   if (send && !to.length && !cc.length && !bcc.length) throw new Error(tr('Укажите получателя'));
-  const recipients = values => values.map(EmailAddress => P.typed('EmailAddressWrapper', { EmailAddress, RoutingType: 'SMTP' }));
+  const recipients = values => values.map(EmailAddress => P.typed('EmailAddress', { EmailAddress, RoutingType: 'SMTP', MailboxType: 'OneOff' }));
   return { Subject: data.subject, Body: P.typed('BodyContentType', { BodyType: data.bodyHtml ? 'HTML' : 'Text', Value: data.bodyHtml || data.body }), ToRecipients: recipients(to), CcRecipients: recipients(cc), BccRecipients: recipients(bcc) };
 }
 function success(json) {
@@ -27,10 +26,14 @@ function savedReference(json, expected) {
   if (expected && result.id !== expected) throw new Error('OWA returned another draft');
   return result;
 }
-async function write(client, action, payload, parse = success) {
-  try { return parse(await client.call(action, payload, { retry: false })); }
+async function write(client, action, payload, parse = success, send = null) {
+  if (!client.canary) await client.authenticate();
+  try { return parse(await client.call(action, payload, { retry: false, followRedirects: false })); }
   catch (error) {
-    throw Object.assign(new Error(`${error.message}${tr('\nРезультат операции может быть неизвестен. Проверьте «Черновики» и «Отправленные» в OWA перед повтором. Операция не повторялась.')}`), { connectionError: error.connectionError === true });
+    const message = `${error.message}${tr('\nРезультат операции может быть неизвестен. Проверьте «Черновики» и «Отправленные» в OWA перед повтором. Операция не повторялась.')}`;
+    const failure = send ? require('./send-outcome.cjs').uncertainSend(error, message, send) : new Error(message);
+    failure.connectionError = error.connectionError === true;
+    throw failure;
   }
 }
 async function readItem(client, ref) {
@@ -58,7 +61,7 @@ async function create(client, data, save = false) {
     Items: [message], MessageDisposition: save ? 'SaveOnly' : 'SendAndSaveCopy',
     SavedItemFolderId: P.target(save ? 'drafts' : 'sentitems'),
   });
-  const result = await write(client, 'CreateItem', payload, save ? savedReference : success);
+  const result = await write(client, 'CreateItem', payload, save ? savedReference : success, save ? null : {});
   return save ? result : true;
 }
 async function readDraft(client, ref) {
@@ -86,7 +89,8 @@ async function edit(client, data) {
     SendCalendarInvitationsOrCancellations: 'SendToNone', SuppressReadReceipts: true,
   }), json => savedReference(json, expected.id));
   if (data.action === 'save') return updated;
-  await write(client, 'SendItem', P.request('SendItem', { ItemIds: [P.item(updated)], SaveItemToFolder: true, SavedItemFolderId: P.target('sentitems') }));
+  await write(client, 'SendItem', P.request('SendItem', { ItemIds: [P.item(updated)], SaveItemToFolder: true, SavedItemFolderId: P.target('sentitems') }), success,
+    { draftId: current.id, internetMessageId: current.internetMessageId });
   return true;
 }
 module.exports = { create, edit };

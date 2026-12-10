@@ -66,7 +66,7 @@ test('module event delivery cannot turn a successful Exchange write into an erro
   let writes = 0, polls = 0;
   const client = { createEvent: async () => { writes++; return { id: 'fictional-meeting' }; } };
   const context = vm.createContext({ tr: value => value, activeClient: client, client, operation: 'createEvent', data: {}, composeEntry: null, moduleHost: { publish() { throw new Error('Broken module'); } }, pollNotifications() { polls++; } });
-  const body = source.slice(source.indexOf('      const value = await activeClient[operation]'), source.indexOf('\n    } catch (error) { return { ok: false, error: errorMessage(error, { operation, debug: debugErrors })'));
+  const body = source.slice(source.indexOf('      let value;\n      if (operation === \'contentImages\')'), source.indexOf('\n    } catch (error) { return { ok: false, error: errorMessage(error, { operation, debug: debugErrors })'));
   const result = await vm.runInContext(`(async () => {${body}})()`, context);
   assert.equal(result.ok, true); assert.equal(result.value.id, 'fictional-meeting'); assert.equal(writes, 1); assert.equal(polls, 1);
 });

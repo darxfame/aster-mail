@@ -19,7 +19,24 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - run: node --check desktop/update-manifest.cjs
+      - run: node --check desktop/mcp-access.cjs
+      - run: node --check desktop/draft-recovery.cjs
+      - run: node --check desktop/send-outcome.cjs
+      - run: node --check src/compose-recovery.js
+      - run: node --check scripts/update-manifest.cjs
+      - run: node scripts/check-runtime-licenses.cjs
+      - name: Report npm advisories at high severity and above
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: npm audit --audit-level=high
       - run: npm test
+      - run: npm run test:mail-context
+      - run: npm run test:content-images
+      - run: npm run test:search
+      - run: npm run test:contrast
+      - run: npm run test:mcp
+      - run: npm run test:compose-recovery
       - name: Verify native text copying
         run: npm run test:copy
       - name: Verify pasting images in the mail editor

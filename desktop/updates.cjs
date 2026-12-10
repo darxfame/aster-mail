@@ -3,9 +3,10 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { constants } = require('node:fs');
+const manifests = require('./update-manifest.cjs');
 const repository = 'darxfame/aster-mail';
 const apiURL = `https://api.github.com/repos/${repository}/releases/latest`;
-const maxSize = 500 * 1024 * 1024;
+const maxSize = manifests.maxInstallerSize;
 function version(value, allowPrerelease = false) {
   const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/.exec(value);
   if (!match || match[4] && (!allowPrerelease || match[4].split('.').some(part => /^0\d+$/.test(part)))) throw new Error(tr('Некорректная версия релиза'));
@@ -101,8 +102,8 @@ function retryableNetwork(error) {
   return error instanceof TypeError && /fetch failed/i.test(error.message);
 }
 class Updates {
-  constructor({ directory, installed, platform = process.platform, arch = process.arch, fetch, changed = () => {}, open, headerTimeout = 60000, idleTimeout = 120000, retryDelays = [1000, 3000] }) {
-    Object.assign(this, { directory, installed, platform, arch, fetch, changed, open, headerTimeout, idleTimeout, retryDelays });
+  constructor({ directory, installed, platform = process.platform, arch = process.arch, fetch, changed = () => {}, open, headerTimeout = 60000, idleTimeout = 120000, retryDelays = [1000, 3000], manifestKeys = manifests.trustedKeys }) {
+    Object.assign(this, { directory, installed, platform, arch, fetch, changed, open, headerTimeout, idleTimeout, retryDelays, manifestKeys });
     this.state = { installed, status: 'idle', autoCheck: true, lastChecked: null, available: null, progress: 0, received: 0, speed: 0, retryAt: null, error: '' };
     this.busy = false;
   }
@@ -131,10 +132,25 @@ class Updates {
     const previous = this.state.status;
     this.publish({ status: 'checking', error: '', checkRetryAt: manual ? Date.now() + 60000 : null });
     try {
-      const response = await request(this.fetch, apiURL, AbortSignal.timeout(30000));
+      const signal = AbortSignal.timeout(30000);
+      const response = await request(this.fetch, apiURL, signal);
       const chunks = []; let size = 0;
       for await (const chunk of response.body) { size += chunk.length; if (size > 1024 * 1024) throw new Error(tr('Слишком большой ответ GitHub')); chunks.push(Buffer.from(chunk)); }
       const available = releaseInfo(JSON.parse(Buffer.concat(chunks).toString('utf8')), this.installed, this.platform, this.arch);
+      if (available && this.manifestKeys) {
+        const signed = await request(this.fetch, new URL(manifests.name, available.url).href, signal);
+        const envelope = []; let length = 0;
+        for await (const chunk of signed.body) {
+          length += chunk.length;
+          if (length > manifests.maxManifestSize) throw new Error(tr('Не удалось проверить подпись манифеста обновления'));
+          envelope.push(Buffer.from(chunk));
+        }
+        const manifest = manifests.verify(Buffer.concat(envelope), this.manifestKeys);
+        const asset = manifest.assets.find(asset => asset.name === available.name);
+        if (manifest.version !== available.version || !newer(manifest.version, this.installed) ||
+            asset?.size !== available.size || asset.sha256 !== available.sha256) throw new Error(tr('Установщик не совпадает с подписанным манифестом'));
+        available.expiresAt = manifest.expiresAt;
+      }
       const same = this.state.available?.sha256 === available?.sha256 && this.state.available?.name === available?.name && this.state.available?.size === available?.size;
       const ready = previous === 'ready' && same;
       return this.publish({ available, status: ready ? 'ready' : previous === 'paused' && same ? 'paused' : available ? 'available' : 'current', lastChecked: new Date().toISOString(), progress: ready ? 100 : same ? this.state.progress : 0, received: same ? this.state.received : 0, speed: 0, retryAt: null });
@@ -164,6 +180,7 @@ class Updates {
     if (this.busy || this.state.staged) return this.snapshot();
     const asset = this.state.available;
     if (!asset) throw new Error(tr('Сначала проверьте обновления'));
+    manifests.assertFresh(asset.expiresAt);
     this.busy = true;
     const partial = path.join(this.directory, `${asset.name}.part`), final = path.join(this.directory, asset.name);
     const controller = new AbortController();
@@ -283,6 +300,7 @@ class Updates {
     this.busy = true;
     this.publish({ installing: true, error: '' });
     try {
+      manifests.assertFresh(asset.expiresAt);
       const stat = await fs.lstat(file);
       if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== asset.size) throw new Error(tr('Установщик изменён; скачайте его заново'));
       const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
@@ -292,6 +310,7 @@ class Updates {
         const hash = crypto.createHash('sha256');
         for await (const chunk of handle.createReadStream({ autoClose: false })) { controller.signal.throwIfAborted(); hash.update(chunk); }
         if (hash.digest('hex') !== asset.sha256) throw new Error(tr('Установщик изменён; скачайте его заново'));
+        manifests.assertFresh(asset.expiresAt);
         controller.signal.throwIfAborted();
         const error = await this.open(file, controller.signal, asset, handle);
         if (error) throw new Error(error);

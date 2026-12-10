@@ -11,6 +11,10 @@ concurrency:
 jobs:
   build:
     if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -39,6 +43,7 @@ jobs:
         if: github.event_name == 'push'
         run: node -e "if ('v' + require('./package.json').version !== process.env.GITHUB_REF_NAME) process.exit(1)"
       - run: npm ci
+      - run: node scripts/update-manifest.cjs check-keys
       - run: npm run check
       - run: npm test
       - name: Verify Windows Air window chrome
@@ -136,7 +141,10 @@ jobs:
           path: ${{ matrix.artifact }}
           if-no-files-found: error
           retention-days: 14
-  publish:
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: ${{ matrix.artifact }}
+  stage-release:
     if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
@@ -149,7 +157,7 @@ jobs:
           pattern: installer-*
           path: installers
           merge-multiple: true
-      - name: Publish both installers
+      - name: Stage installers for offline signing
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -166,5 +174,5 @@ jobs:
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Aster Mail $TAG" --notes-file .github/RELEASE_NOTES.md
           fi
-          gh release upload "$TAG" "${dmg[0]}" "${zip[0]}" "${exe[0]}" --repo "$GITHUB_REPOSITORY" --clobber
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          gh release upload "$TAG" "${dmg[0]}" "${zip[0]}" "${exe[0]}" --repo "$GITHUB_REPOSITORY"

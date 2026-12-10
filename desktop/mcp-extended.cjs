@@ -14,18 +14,17 @@ const scope = choice(['single', 'series']);
 const attachment = object({ handle: str(100), sourceId: str(), sourceKind: choice(['mail', 'meeting']), attachmentId: str(), inline: bool, contentId: str(160) });
 const compose = { to: list(str(254), 100), cc: list(str(254), 100), bcc: list(str(254), 100), subject: text(10000), body: text(1000000), bodyHtml: text(1000000), kind: choice(['new', 'reply', 'reply-all', 'forward']), reference: ref, replaceBody: bool, signature: choice(['auto', 'none']), attachments: list(attachment) };
 const meetingWrites = new Set(['respond_meeting', 'remove_meeting', 'message_meeting']);
-const sends = new Set(['send_mail', 'send_draft', ...meetingWrites]);
 const globals = new Set(['get_client_settings', 'client_action', 'open_client_panel', 'list_modules', 'manage_module', 'run_module_command']);
 const clientActions = ['save_settings', 'set_presentation', 'test_notification', 'dismiss_mail_alert', 'clear_mail_cache', 'check_updates', 'download_update', 'pause_update_download', 'cancel_update_download', 'cancel_update_install', 'install_update', 'save_update_preferences', 'open_link', 'show_app', 'show_widget', 'hide_widget', 'disconnect', 'reset_local_data', 'quit'];
 const settings = { mail: bool, meetings: bool, sounds: bool, preview: bool, autoPrivacy: bool, mailTextPreview: bool, debugErrors: bool, privacyApps: list(str(100), 20), minutes: { ...integer(0, 30), enum: [0, 5, 10, 15, 30] }, timeZone: str(100), theme: choice(['light', 'dark']), language: choice(['ru', 'en']), interfaceScale: { type: 'number', minimum: 0.8, maximum: 2 }, workSchedule: object({ days: list(integer(0, 6), 7), start: str(5), end: str(5) }, ['days', 'start', 'end']), meetingMinutes: list(integer(0, 1440), 16), navigationPlacement: choice(['sidebar', 'bottom']), calendarView: choice(['auto', 'day', 'week', 'quarter']), sidebarHidden: bool, mailListWidth: integer(260, 720) };
 const definitions = [
   ['get_identity', 'Read the active mailbox email addresses, never credentials.', session, ['sessionId'], false],
   ['get_content_images', 'Resolve inline and external raster images for a mail message or meeting using the existing isolated image transport and account-local cache.', { ...session, sourceId: str(), sourceKind: choice(['mail', 'meeting']) }, ['sessionId', 'sourceId'], false],
-  ['send_mail', 'Send new mail, reply, reply-all or forward, with To/Cc/Bcc, plain text or sanitized HTML and attachments. Reply recipients default to the existing client algorithm. Native confirmation is disabled: agent/harness handles user authorization. Never retry an uncertain send.', { ...session, ...compose }, ['sessionId', 'body'], true],
+  ['send_mail', 'Send new mail, reply, reply-all or forward, with To/Cc/Bcc, plain text or sanitized HTML and attachments. Reply recipients default to the existing client algorithm. Aster MCP permissions apply. Never retry an uncertain send.', { ...session, ...compose }, ['sessionId', 'body'], true],
   ['create_draft', 'Save a new server draft, including replies/forwards and attachments. Find its ID in drafts afterwards if Exchange returns no ID.', { ...session, ...compose }, ['sessionId', 'body'], true],
   ['read_draft', 'Read an editable ordinary mail draft including all recipients, full body, attachment metadata and current ChangeKey.', { ...session, id: str() }, ['sessionId', 'id'], false],
   ['update_draft', 'Save changes to the same server draft. Requires the exact ChangeKey from read_draft. Unspecified fields and existing attachments are preserved.', { ...session, id: str(), expectedChangeKey: str(), changes: object(compose) }, ['sessionId', 'id', 'expectedChangeKey', 'changes'], true],
-  ['send_draft', 'Send an existing server draft with optional changes/new attachments, exact ChangeKey required. Native confirmation disabled; agent/harness handles authorization. Never retry an uncertain result.', { ...session, id: str(), expectedChangeKey: str(), changes: object(compose) }, ['sessionId', 'id', 'expectedChangeKey'], true],
+  ['send_draft', 'Send an existing server draft with optional changes/new attachments, exact ChangeKey required. Aster MCP permissions apply. Never retry an uncertain result.', { ...session, id: str(), expectedChangeKey: str(), changes: object(compose) }, ['sessionId', 'id', 'expectedChangeKey'], true],
   ['mail_action', 'Change read/unread, flag, importance, archive or trash for selected mail. Trash is a recoverable move, never permanent deletion.', { ...session, action: choice(['read', 'unread', 'flag', 'unflag', 'important', 'normal', 'archive', 'trash']), refs: list(ref) }, ['sessionId', 'action', 'refs'], true],
   ['folder_action', 'Mark a folder read (suppress receipts), rename a user folder, or move it to Deleted Items. System-folder protections remain enforced.', { ...session, action: choice(['read', 'rename', 'trash']), folder: str(), name: str(255), expectedChangeKey: str() }, ['sessionId', 'action', 'folder'], true],
   ['upload_attachment', 'Upload base64 chunks (up to 1 MiB encoded each) into account-owned memory. First chunk: name/type, offset=0. Continue with handle and exact byte offset. final=true completes. Total memory 20 MiB, 30-minute TTL. No local paths.', { ...session, name: str(255), type: str(200), content: { type: 'string', maxLength: 1048576 }, offset: integer(0, 20971520), handle: str(100), final: bool }, ['sessionId', 'content', 'offset'], false],
@@ -38,9 +37,9 @@ const definitions = [
   ['contact_history', 'Read verified mail history for one exact contact email, up to 200 candidates. Returns server pagination and completeness limits.', { ...session, email: str(254), offset: integer(0, 199) }, ['sessionId', 'email'], false],
   ['contact_photo', 'Get the client-validated raster contact photo from the account-local cache.', { ...session, email: str(254) }, ['sessionId', 'email'], false],
   ['meeting_conflicts', 'Check actual calendar conflicts for one meeting, excluding itself. Unknown/truncated data stays unknown.', { ...session, id: str() }, ['sessionId', 'id'], false],
-  ['respond_meeting', 'Accept, tentatively accept or decline one meeting/occurrence or a series. Native confirmation disabled; authorize in agent/harness. Does not infer acceptance from reading.', { ...session, id: str(), scope, response: choice(['accept', 'tentative', 'decline']) }, ['sessionId', 'id', 'scope', 'response'], true],
-  ['remove_meeting', 'Cancel an organizer meeting or move the user copy to Deleted Items, with exact scope/version. Native confirmation disabled; agent/harness handles authorization. No retries.', { ...session, id: str(), scope, expectedChangeKey: str() }, ['sessionId', 'id', 'scope', 'expectedChangeKey'], true],
-  ['message_meeting', 'Reply, reply-all or forward a meeting using its current reference and forwarding permissions. Native confirmation disabled; agent/harness handles authorization.', { ...session, id: str(), scope, kind: choice(['reply', 'reply-all', 'forward']), to: list(str(254), 100), body: text(1000000) }, ['sessionId', 'id', 'scope', 'kind', 'body'], true],
+  ['respond_meeting', 'Accept, tentatively accept or decline one meeting/occurrence or a series. Aster MCP permissions apply. Does not infer acceptance from reading.', { ...session, id: str(), scope, response: choice(['accept', 'tentative', 'decline']) }, ['sessionId', 'id', 'scope', 'response'], true],
+  ['remove_meeting', 'Cancel an organizer meeting or move the user copy to Deleted Items, with exact scope/version. Aster MCP permissions apply. No retries.', { ...session, id: str(), scope, expectedChangeKey: str() }, ['sessionId', 'id', 'scope', 'expectedChangeKey'], true],
+  ['message_meeting', 'Reply, reply-all or forward a meeting using its current reference and forwarding permissions. Aster MCP permissions apply.', { ...session, id: str(), scope, kind: choice(['reply', 'reply-all', 'forward']), to: list(str(254), 100), body: text(1000000) }, ['sessionId', 'id', 'scope', 'kind', 'body'], true],
   ['join_meeting', 'Open the meeting link through the existing approved application routing in Aster.', { ...session, id: str() }, ['sessionId', 'id'], true],
   ['get_auto_replies', 'Read Exchange automatic replies and their revision before editing.', session, ['sessionId'], false],
   ['set_auto_replies', 'Update automatic replies using the previously read revision. Plain-text replies are escaped; external audience policy is preserved.', { ...session, revision: str(64), state: choice(['Disabled', 'Enabled', 'Scheduled']), audience: choice(['None', 'Known', 'All']), start: str(24), end: str(24), internal: text(32000), external: text(32000) }, ['sessionId', 'revision', 'state', 'audience'], true],
@@ -128,9 +127,10 @@ async function mail(input, ctx, original) {
 async function prepare(name, input, ctx) {
   const { client, guard, host, files, owner } = ctx;
   const invoke = (operation, data = input) => host.invoke(operation, data, guard);
-  let perform, detail = '', message = tr('MCP: выполнить изменение?'), noConfirm = sends.has(name), lifecycle = globals.has(name);
+  let perform, detail = '', message = tr('MCP: выполнить изменение?'), recipientAddresses, lifecycle = globals.has(name);
   if (name === 'send_mail' || name === 'create_draft') {
     const data = await mail(input, ctx); P.sendSOAP(data, name === 'create_draft');
+    recipientAddresses = [...P.emails(data.to), ...P.emails(data.cc), ...P.emails(data.bcc)];
     detail = `${data.to}\nCc: ${data.cc}\nBcc: ${data.bcc}\n${data.subject}\n\n${data.bodyHtml ? P.mailPreview(data.bodyHtml, true) : data.body}\n\n${data.attachments.map(file => `${file.name} (${Buffer.from(file.content, 'base64').length})`).join('\n')}`;
     perform = () => name === 'send_mail' ? client.send(data) : client.draft(data);
   }
@@ -140,6 +140,7 @@ async function prepare(name, input, ctx) {
     if (original.changeKey !== input.expectedChangeKey) throw new Error('Draft changed. Read it again before editing/sending.');
     if (input.changes?.kind && input.changes.kind !== 'new' || input.changes?.reference) throw new Error('An existing draft cannot become a different reply/forward');
     const data = await mail(input.changes || {}, ctx, original);
+    recipientAddresses = [...P.emails(data.to), ...P.emails(data.cc), ...P.emails(data.bcc)];
     detail = `${data.to}\nCc: ${data.cc}\nBcc: ${data.bcc}\n${data.subject}\n\n${data.bodyHtml ? P.mailPreview(data.bodyHtml, true) : data.body}\n\n${[...original.attachments, ...data.attachments].map(file => file.name).join('\n')}`;
     perform = () => client.editDraft({ ...data, action: name === 'send_draft' ? 'send' : 'save', ref: { id: input.id, changeKey: input.expectedChangeKey } });
   }
@@ -172,8 +173,7 @@ async function prepare(name, input, ctx) {
     const value = input.action === 'close_preview' ? null : await file(input, ctx);
     guard();
     perform = () => host.attachment(input.action, value, guard);
-    noConfirm = input.action !== 'open';
-    if (!noConfirm) {
+    if (input.action === 'open') {
       message = tr('MCP: открыть вложение в системном приложении?');
       detail = require('./attachment-files.cjs').safeName(value.name).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '�');
     }
@@ -190,19 +190,23 @@ async function prepare(name, input, ctx) {
     const current = await client.eventDetails({ id: input.id, scope: input.scope }); guard();
     if (current.changeKey !== input.expectedChangeKey) throw new Error('Meeting changed. Read the same scope again.');
     C.removeRequest(current);
+    if (current.isOrganizer && !current.cancelled) recipientAddresses = (current.attendees || []).map(person => person.email);
+    detail = [name, current.title, input.scope, ...(recipientAddresses || [])].filter(Boolean).join('\n');
     perform = () => client.removeEvent({ ref: { id: input.id }, scope: input.scope, expectedChangeKey: input.expectedChangeKey });
   }
   if (name === 'message_meeting') {
     const data = { ref: { id: input.id }, scope: input.scope, kind: input.kind, body: input.body, to: (input.to || []).join(',') };
     const current = await client.eventDetails({ id: input.id, scope: input.scope }); guard(); C.messageSOAP(current, data);
+    recipientAddresses = data.kind === 'forward' ? P.emails(data.to) : [current.organizer?.email, ...(data.kind === 'reply-all' ? (current.attendees || []).map(person => person.email) : [])].filter(Boolean);
+    detail = [name, data.kind, current.title, ...recipientAddresses, data.body.slice(0, 1000)].filter(Boolean).join('\n');
     perform = () => client.eventMessage(data);
   }
-  if (name === 'join_meeting') { perform = () => invoke('joinEvent', { id: input.id }); noConfirm = true; }
+  if (name === 'join_meeting') perform = () => invoke('joinEvent', { id: input.id });
   const direct = { get_auto_replies: 'autoReplies', set_auto_replies: 'saveAutoReplies', get_quick_replies: 'quickReplies', set_quick_replies: 'saveQuickReplies', set_mail_reminder: 'setMailReminder', remove_mail_reminder: 'removeMailReminder', wait_for_reply: 'waitForReply', remove_waiting_reply: 'removeWaitingReply' };
   if (direct[name]) perform = () => invoke(direct[name]);
   if (name === 'get_mail_reminders') perform = async () => ({ ...await invoke('mailReminders'), ...await invoke('mailReminderSubjects') });
   if (name === 'get_waiting_replies') perform = () => invoke(input.refresh ? 'refreshWaitingReplies' : 'waitingReplies');
-  if (name === 'set_meeting_reminders') { perform = () => invoke('saveMeetingReminders', { ...input, ref: { id: input.id } }); noConfirm = true; }
+  if (name === 'set_meeting_reminders') perform = () => invoke('saveMeetingReminders', { ...input, ref: { id: input.id } });
   if (['get_signature', 'set_signature', 'get_colleagues', 'set_colleagues'].includes(name)) perform = () => host.local(name, input, guard);
   if (name === 'get_client_settings') perform = () => host.settings(guard);
   if (name === 'client_action') perform = () => host.action(input, guard);
@@ -211,7 +215,6 @@ async function prepare(name, input, ctx) {
   if (name === 'manage_module') perform = () => invoke(input.action === 'remove' ? 'moduleRemove' : 'moduleConfigure', { id: input.id, enabled: input.action === 'enable' });
   if (name === 'run_module_command') perform = () => invoke('moduleInvoke', { id: input.id, command: input.command, input: input.input || {} });
   if (!perform) throw new Error('Unknown extended MCP tool');
-  const reviewed = Object.fromEntries(Object.entries(input).filter(([key]) => !['sessionId', 'revision', 'expectedChangeKey', 'token'].includes(key)));
-  return { perform, noConfirm, lifecycle, prompt: { message, detail: detail || `${name}\n${JSON.stringify(reviewed, null, 2)}` } };
+  return { perform, recipients: recipientAddresses, lifecycle, prompt: { message, detail: detail || [name, input.action].filter(Boolean).join('\n') } };
 }
-module.exports = { definitions, prepare, globals, meetingWrites, sends };
+module.exports = { definitions, prepare, globals, meetingWrites };

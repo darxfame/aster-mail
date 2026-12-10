@@ -64,10 +64,10 @@ function mailAttachments(message) {
   const card = file => {
     const extension = /\.([a-z0-9]{1,8})$/i.exec(file.name || '')?.[1].toUpperCase() || 'FILE';
     const type = /^(PDF)$/.test(extension) ? 'pdf' : /^(DOCX?|ODT|RTF)$/.test(extension) ? 'document' : /^(XLSX?|CSV|ODS)$/.test(extension) ? 'sheet' : /^(JPE?G|PNG|GIF|WEBP|HEIC)$/.test(extension) ? 'image' : /^(ZIP|RAR|7Z|TAR|GZ)$/.test(extension) ? 'archive' : 'file';
-    return `<article class="mail-attachment"><span class="file-extension extension-${type}">${esc(extension)}</span><div><button type="button" class="attachment-open" data-action="preview-attachment" data-id="${esc(file.id)}" aria-label="${tr("Открыть вложение:")} ${esc(file.name)}" title="${tr("Предпросмотр вложения:")} ${esc(file.name)}">${esc(file.name)}</button><small>${bytes(file.size || 0)}</small><button type="button" data-action="attachment" data-id="${esc(file.id)}" data-name="${esc(file.name)}" aria-label="${tr("Сохранить как:")} ${esc(file.name)}">${tr("Сохранить как…")}</button></div></article>`;
+    return `<article class="mail-attachment"><span class="file-extension extension-${type}">${esc(extension)}</span><button type="button" class="attachment-open" data-action="preview-attachment" data-id="${esc(file.id)}" aria-label="${tr("Открыть вложение:")} ${esc(file.name)}" title="${tr("Предпросмотр вложения:")} ${esc(file.name)}">${esc(file.name)}</button><small>${bytes(file.size || 0)}</small><button type="button" data-action="attachment" data-id="${esc(file.id)}" data-name="${esc(file.name)}" aria-label="${tr("Сохранить как:")} ${esc(file.name)}">${tr("Сохранить как…")}</button></article>`;
   };
   const files = message.attachments;
-  return `<section class="mail-attachments-top attachments-count-${Math.min(files.length, 4)}" aria-label="${tr("Вложения письма")}"><details class="mail-attachments-details" open><summary>${tr("Вложения письма")} · ${files.length}</summary><div class="mail-attachment-grid attachment-preview">${files.slice(0, 3).map(card).join('')}</div>${files.length > 1 ? `<details class="attachment-more"><summary><span class="attachment-expand">${tr("Все вложения (")}${files.length})</span><span class="attachment-collapse">${tr("Свернуть вложения")}</span></summary><div class="mail-attachment-grid attachment-rest">${files.slice(1).map(card).join('')}</div></details>` : ''}</details></section>`;
+  return `<section class="mail-attachments-top" aria-label="${tr("Вложения письма")}">${card(files[0])}${files.length > 1 ? `<details class="attachment-more"><summary><span class="attachment-expand">${tr("Все вложения (")}${files.length})</span><span class="attachment-collapse">${tr("Свернуть вложения")}</span></summary><div class="attachment-rest">${files.slice(1).map(card).join('')}</div></details>` : ''}</section>`;
 }
 let closeMailAttachmentPreview = () => {};
 async function previewMailAttachment(button) {
@@ -217,10 +217,13 @@ function showMailContextMenu(row, x, y) {
   const message = state.messages.find(item => item.id === row.dataset.id); if (!message) return;
   closeMailContextMenu(); closeFolderMenu();
   const account = state.account, scope = mailSelectionKey(), generation = state.generation;
+  const ids = mailActionIds(message.id);
+  const hasDraft = state.messages.some(item => ids.includes(item.id) && isDraftMessage(item));
+  const batchActions = new Set(['read', 'unread', 'archive', 'trash']);
   const actions = [['open', tr('Открыть письмо')], ['select', tr('Выбрать письмо')], [message.read ? 'unread' : 'read', message.read ? tr('Пометить непрочитанным') : tr('Пометить прочитанным')], ['archive', tr('В архив')], ['trash', tr('В корзину')], ['rule', tr('Создать правило для отправителя')]];
   const menu = document.createElement('div'); mailContextMenu = menu; menu.opener = row.querySelector('.message-open');
   menu.className = 'folder-context-menu mail-context-menu'; menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', tr('Действия с письмом'));
-  menu.innerHTML = actions.map(([action, label]) => `<button type="button" role="menuitem" tabindex="-1" data-mail-context="${action}" ${isDraftMessage(message) && ['read','unread'].includes(action) || !state.query && (action === 'archive' && state.folder === 'archive' || action === 'trash' && state.folder === 'deleteditems') ? 'disabled' : ''}>${esc(label)}</button>`).join('');
+  menu.innerHTML = actions.map(([action, label]) => `<button type="button" role="menuitem" tabindex="-1" data-mail-context="${action}" ${hasDraft && ['read','unread'].includes(action) || !state.query && (action === 'archive' && state.folder === 'archive' || action === 'trash' && state.folder === 'deleteditems') ? 'disabled' : ''}>${esc(ids.length > 1 && batchActions.has(action) ? `${label} (${ids.length})` : label)}</button>`).join('');
   document.body.append(menu);
   const bounds = menu.getBoundingClientRect();
   menu.style.left = `${Math.max(8, Math.min(x, innerWidth - bounds.width - 8))}px`;
@@ -232,7 +235,7 @@ function showMailContextMenu(row, x, y) {
     if (action === 'open') void openMessage(message.id).catch(showError);
     else if (action === 'select') selectMailMessage(message.id);
     else if (action === 'rule') ruleAfterMove(message, message.parentId || state.folder, false);
-    else void runMailBatch(action, undefined, [message.id]).catch(showError);
+    else void runMailBatch(action, undefined, ids).catch(showError);
   };
   menu.querySelector('button:not(:disabled)').focus();
 }
@@ -274,7 +277,7 @@ let moveRuleContext;
 function ruleAfterMove(message, folder, moved = true) {
   const name = systemFolders.find(f => f[0] === folder)?.[1] || (state.demo ? window.asterDemo.folders : state.folders).find(f => f.id === folder)?.name || tr('Выбранная папка');
   moveRuleContext = { sender: message.from.email, folder };
-  modal(moved ? tr('Письмо перемещено') : tr('Создать правило для отправителя'), `${tr("Папка:")} ${name}`, `<form id="mail-rule-form">${field('name', tr('Название правила'), `${tr("Письма от")} ${message.from.name || message.from.email}`.slice(0, 100), 'text', true)}${field('sender', tr('Отправитель'), message.from.email, 'email', true)}${field('subject', tr('Тема содержит · необязательно'))}<label class="checkbox"><input type="checkbox" name="move" ${moved ? 'checked' : ''}>${tr('Перемещать в указанную папку')}</label><label class="checkbox"><input type="checkbox" name="markRead" ${moved ? '' : 'checked'}>${tr('Отмечать как прочитанное')}</label><p class="form-note">${tr('Выберите одно или оба действия. Правило применяется только к новым входящим от этого отправителя; при указанной теме должны совпасть оба условия. Существующие письма и правила сохраняются.')}</p>${formError()}<div class="modal-footer"><button type="button" class="secondary" data-action="close">${tr("Без правила")}</button><button class="primary" type="submit">${tr("Создать правило на сервере")}</button></div></form>`);
+  modal(moved ? tr('Письмо перемещено') : tr('Создать правило для отправителя'), `${tr("Папка:")} ${name}`, `<form id="mail-rule-form">${field('name', tr('Название правила'), `${tr("Письма от")} ${message.from.name || message.from.email}`.slice(0, 100), 'text', true)}${field('sender', tr('Отправитель'), message.from.email, 'email', true)}${field('subject', tr('Тема содержит · необязательно'))}<label class="checkbox"><input type="checkbox" name="move" ${moved ? 'checked' : ''}>${tr('Перемещать в указанную папку')}</label><label class="checkbox"><input type="checkbox" name="markRead" ${moved ? '' : 'checked'}>${tr('Отмечать как прочитанное')}</label><p class="form-note">${tr('Выберите одно или оба действия. Правило применяется только к новым входящим от этого отправителя; при указанной теме должны совпасть оба условия. Существующие письма и правила сохраняются.')}</p>${formError()}<div class="modal-footer"><button type="button" class="secondary" data-action="close">${tr("Без правила")}</button>${state.account?.useEws === false ? `<button type="button" class="secondary" data-action="open-owa" data-owa-section="rules">${tr('Открыть правила в OWA')}</button>` : ''}<button class="primary" type="submit">${tr("Создать правило на сервере")}</button></div></form>`);
 }
 let mailMoveContext;
 document.addEventListener('click', event => {
@@ -337,8 +340,8 @@ function clearMailDrag() {
 }
 document.addEventListener('pointerdown', event => {
   const row = event.target.closest('.message-row[data-id]');
-  if (!row || event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.pointerType === 'touch' || event.target.closest('.message-quick-actions,.mail-select') || $('#modal').open) return;
-  mailDrag = { id: row.dataset.id, row, x: event.clientX, y: event.clientY, moved: false, pointer: event.pointerId };
+  if (!row || mailBatchBusy || event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.pointerType === 'touch' || event.target.closest('.message-quick-actions,.mail-select') || $('#modal').open) return;
+  mailDrag = { ids: mailActionIds(row.dataset.id), scope: mailSelectionKey(), generation: state.generation, row, x: event.clientX, y: event.clientY, moved: false, pointer: event.pointerId };
   (event.target.closest('.message-open') || row).setPointerCapture(event.pointerId);
 });
 document.addEventListener('pointermove', event => {
@@ -355,16 +358,27 @@ document.addEventListener('pointerup', event => {
   if (!drag.moved) return;
   suppressMailClick = true; setTimeout(() => { suppressMailClick = false; }, 0);
   event.preventDefault();
-  if (folder) void moveDroppedMail(drag.id, folder.dataset.folder).catch(showError);
+  if (!folder || drag.scope !== mailSelectionKey() || drag.generation !== state.generation || mailBatchBusy) return;
+  const destination = folder.dataset.folder;
+  if (!state.query && destination === state.folder) return;
+  if (drag.ids.length === 1) void moveDroppedMail(drag.ids[0], destination).catch(showError);
+  else void runMailBatch('move', destination, drag.ids).catch(showError);
 });
 document.addEventListener('pointercancel', clearMailDrag);
 document.addEventListener('click', event => { if (suppressMailClick) { event.preventDefault(); event.stopImmediatePropagation(); } }, true);
 document.addEventListener('submit', event => {
   if (event.target.id !== 'mail-rule-form') return;
   event.preventDefault(); const context = moveRuleContext;
+  if (event.target.querySelector('[type="submit"]').disabled) return;
   submitForm(event.target, async data => {
     if (!data.move && !data.markRead) throw new Error(tr('Выберите хотя бы одно действие правила'));
-    if (!state.demo) await api('createMailRule', { name: data.name, sender: data.sender, subject: data.subject, ...(data.move ? { folder: context.folder } : {}), markRead: Boolean(data.markRead) });
+    if (!state.demo) {
+      try { await api('createMailRule', { name: data.name, sender: data.sender, subject: data.subject, ...(data.move ? { folder: context.folder } : {}), markRead: Boolean(data.markRead) }); }
+      catch (error) {
+        if (state.account?.useEws === false) event.target.querySelector('[type="submit"]').disabled = true;
+        throw error;
+      }
+    }
     $('#modal').close(); toast(state.demo ? tr('Демо: серверное правило не создавалось') : tr('Правило создано в Exchange'));
   });
 });
@@ -535,7 +549,24 @@ async function searchMailbox(query, filter, offset = 0, criteria = null) {
   const globalText = !criteria || !criteria.folder && !criteria.from && !criteria.to && !criteria.start && !criteria.end && (!criteria.attachments || criteria.attachments === 'any');
   const kinds = globalText && filter === 'all' && offset === 0 ? ['mail', 'calendar', 'contacts'] : ['mail'];
   const constraint = filter === 'unread' ? 'read:no' : filter === 'flagged' ? 'isflagged:true' : '';
-  const settled = await Promise.allSettled(kinds.map(kind => api('search', { kind, query: kind === 'mail' && constraint ? query === '*' ? constraint : `(${query}) AND ${constraint}` : query, offset, ...(kind === 'mail' && criteria?.folder ? { folder: criteria.folder } : {}) })));
+  const dated = criteria?.start || criteria?.end;
+  // Exchange interprets AQS dates itself. Widen its candidate range and filter returned instants locally.
+  const candidateQuery = dated ? window.asterMailSearch.query(criteria, { padDates: true }) : query;
+  const mailQuery = constraint ? candidateQuery === '*' ? constraint : `(${candidateQuery}) AND ${constraint}` : candidateQuery;
+  const zone = timeZone, account = state.account, generation = state.generation;
+  const settled = await Promise.allSettled(kinds.map(async kind => {
+    let position = offset;
+    for (;;) {
+      const page = await api('search', { kind, query: kind === 'mail' ? mailQuery : query, offset: position, ...(kind === 'mail' && criteria?.folder ? { folder: criteria.folder } : {}) });
+      if (!dated || kind !== 'mail') return page;
+      const nextOffset = page.nextOffset ?? position + page.items.length;
+      const items = page.items.filter(item => window.asterMailSearch.matchesDate(item.date, criteria, zone));
+      const more = page.more && nextOffset > position;
+      if (items.length || !more) return { ...page, items, nextOffset, more };
+      if (state.account !== account || state.generation !== generation) return { items: [], more: false };
+      position = nextOffset;
+    }
+  }));
   const groups = {};
   for (let i = 0; i < kinds.length; i++) groups[kinds[i]] = settled[i].status === 'fulfilled' ? settled[i].value : { items: [], more: false, error: settled[i].reason.message, connectionError: settled[i].reason.connectionError === true };
   if (settled.every(result => result.status === 'rejected')) throw settled[0].reason;

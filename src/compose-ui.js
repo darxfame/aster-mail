@@ -36,7 +36,7 @@ async function waitForComposeSend(form) {
 
 function composeMessageSnapshot(message) {
   if (!message) return null;
-  return Object.fromEntries(['id', 'changeKey', 'parentId', 'from', 'to', 'cc', 'bcc', 'subject', 'html', 'text', 'preview', 'attachments', 'folder', 'isDraft'].filter(key => message[key] !== undefined).map(key => [key, message[key]]));
+  return Object.fromEntries(['id', 'changeKey', 'parentId', 'from', 'to', 'cc', 'bcc', 'subject', 'html', 'text', 'preview', 'attachments', 'folder', 'isDraft', 'internetMessageId'].filter(key => message[key] !== undefined).map(key => [key, message[key]]));
 }
 function readComposeFile(file) {
   return new Promise((resolve, reject) => {
@@ -50,34 +50,55 @@ async function readComposeInlineImages(images) {
   return Promise.all(images.map(async ({ file, contentId }) => ({ ...await readComposeFile(file), inline: true, contentId })));
 }
 // Transfer only the current draft, in memory, after the new editor acknowledges it.
+async function composeSnapshot(form, composition, mode) {
+  const { editor, historyEditor, attachments, sourceMessage, ...data } = composition;
+  const selected = mode === 'draft' ? null : composeMessageSnapshot(sourceMessage || (data.reference ? state.selected : null));
+  if (data.draftOriginal) data.draftOriginal = composeMessageSnapshot(data.draftOriginal);
+  const fields = Object.fromEntries(new FormData(form));
+  const pendingRecipients = Object.fromEntries(['to', 'cc', 'bcc'].map(name => [name, form.querySelector(`#participant-add-${name}`)?.value || '']));
+  const recipientPeople = window.asterRecipients.composePeople(form);
+  const images = [];
+  const body = editor.read('', images), history = historyEditor?.read();
+  if ([...attachments, ...images.map(image => image.file)].reduce((size, file) => size + file.size, 0) > 20 * 1024 * 1024) throw new Error(tr('Суммарный размер вложений превышает 20 МБ'));
+  const [files, inlineImages] = await Promise.all([Promise.all(attachments.map(readComposeFile)), readComposeInlineImages(images)]);
+  return { mode, fields, data, files, body, inlineImages, history, selected, recipientPeople, pendingRecipients, dirty: modalDirty, quickReplies: state.demo ? demoQuickReplies : undefined };
+}
+function composePreferences() {
+  return { theme: state.theme, timeZone, interfaceScale, debugErrors: notificationPreferences.debugErrors === true, undoSendSeconds: undoSendSeconds() };
+}
 async function detachCompose(mode) {
   if (modalBusy || !window.aster) return;
-  const form = $('#compose-form'), generation = state.generation;
+  const form = $('#compose-form'), account = state.account, demo = state.demo, composition = composeData;
+  const current = () => state.account === account && state.demo === demo && composition === composeData && form.isConnected && $('#modal').open;
   if (!window.asterRecipients.commit(form)) return;
   modalBusy = true; form.inert = true;
+  const recovery = recoveryFor(composition);
+  if (recovery) { recovery.paused = true; clearTimeout(recovery.timer); }
   try {
-    const { editor, historyEditor, attachments, sourceMessage, ...data } = composeData;
     closeAttachmentPreview();
-    if (data.draftOriginal) data.draftOriginal = composeMessageSnapshot(data.draftOriginal);
-    const images = [];
-    const body = editor.read('', images);
-    if ([...attachments, ...images.map(image => image.file)].reduce((size, file) => size + file.size, 0) > 20 * 1024 * 1024) throw new Error(tr('Суммарный размер вложений превышает 20 МБ'));
-    const [files, inlineImages] = await Promise.all([Promise.all(attachments.map(readComposeFile)), readComposeInlineImages(images)]);
-    if (generation !== state.generation) throw new Error(tr('Сессия аккаунта завершена'));
-    await api('detachCompose', { demo: state.demo, preferences: { theme: state.theme, timeZone, interfaceScale, debugErrors: notificationPreferences.debugErrors === true, undoSendSeconds: undoSendSeconds() }, snapshot: {
-      mode, fields: Object.fromEntries(new FormData(form)), data, files, body, inlineImages, history: historyEditor?.read(),
-      selected: composeMessageSnapshot(sourceMessage || state.selected), recipientPeople: window.asterRecipients.composePeople(form), dirty: modalDirty, quickReplies: state.demo ? demoQuickReplies : undefined,
-    } });
+    await recovery?.pending;
+    const snapshot = await composeSnapshot(form, composition, mode);
+    if (!current()) throw new Error(tr('Сессия аккаунта завершена'));
+    if (recovery) {
+      snapshot.outcome = recovery.outcome;
+      if (modalDirty) await saveComposeRecovery(recovery, snapshot);
+    }
+    if (!current()) throw new Error(tr('Сессия аккаунта завершена'));
+    await api('detachCompose', { demo: state.demo, preferences: composePreferences(), snapshot });
+    if (recovery) recovery.finished = true;
     setModalDirty(false); $('#modal').close();
   } catch (error) { form.querySelector('[role="alert"]').textContent = errorText(error); }
-  finally { modalBusy = false; form.inert = false; }
+  finally {
+    modalBusy = false; form.inert = false;
+    if (recovery && !recovery.finished) { recovery.paused = false; if (modalDirty) scheduleComposeRecovery(); }
+  }
 }
 async function bootComposeWindow() {
   const context = await api('composeContext');
   if (!context) throw new Error(tr('Не удалось открыть окно письма'));
   const { snapshot, preferences = {} } = context;
   applyLanguage(context.language);
-  state.account = context.account; state.demo = context.demo; state.selected = snapshot.selected;
+  state.account = context.account; state.demo = context.demo; state.selected = snapshot.selected || snapshot.data.draftOriginal;
   if (state.demo) demoQuickReplies = window.asterQuickReplies.normalize(snapshot.quickReplies || []);
   notificationPreferences.debugErrors = preferences.debugErrors === true;
   localValues['aster-undo-send-seconds'] = String(preferences.undoSendSeconds || 0);
@@ -90,9 +111,8 @@ async function bootComposeWindow() {
   setModalDirty(snapshot.dirty === true);
   const dialog = $('#modal');
   dialog.addEventListener('close', () => { void api('closeCompose').catch(showError); });
-  // Escape uses the same explicit discard protection as the close button.
-  dialog.addEventListener('cancel', event => { if (modalBusy || !confirmDiscardChanges()) event.preventDefault(); });
   await api('composeReady');
+  if (snapshot.dirty) void flushComposeRecovery(recoveryFor(), true);
 }
 
 let attachmentPreviewRequest = 0;

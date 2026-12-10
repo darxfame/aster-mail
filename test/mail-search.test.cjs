@@ -1,4 +1,20 @@
 const test = require('node:test');
+test('mail search compares received dates in the configured time zone across DST boundaries', () => {
+  const assert = require('node:assert/strict');
+  const search = require('../src/mail-search.js');
+  const date = '2026-03-29', criteria = { start: date, end: date };
+  for (const [zone, before, first, last, after] of [
+    ['Europe/Moscow', '2026-03-28T20:59:59Z', '2026-03-28T21:00:00Z', '2026-03-29T20:59:59Z', '2026-03-29T21:00:00Z'],
+    ['Europe/Berlin', '2026-03-28T22:59:59Z', '2026-03-28T23:00:00Z', '2026-03-29T21:59:59Z', '2026-03-29T22:00:00Z'],
+    ['America/Los_Angeles', '2026-03-29T06:59:59Z', '2026-03-29T07:00:00Z', '2026-03-30T06:59:59Z', '2026-03-30T07:00:00Z'],
+  ]) {
+    assert.deepEqual([before, first, last, after].map(date => search.matchesDate(date, criteria, zone)), [false, true, true, false]);
+  }
+  for (const stamp of ['2026-10-25T00:30:00Z', '2026-10-25T01:30:00Z']) {
+    assert.equal(search.matchesDate(stamp, { start: '2026-10-25', end: '2026-10-25' }, 'Europe/Berlin'), true);
+  }
+  assert.equal(search.query(criteria, { padDates: true }), 'received:03/27/2026..03/31/2026');
+});
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -14,7 +30,7 @@ function client(handler) {
   value.canary = 'canary'; return { value, calls };
 }
 function renderer(extra = {}) {
-  const context = vm.createContext({ tr: value => value, contactHistoryBody: () => '', mountContactHistory() {}, ...extra });
+  const context = vm.createContext({ tr: value => value, timeZone: 'UTC', state: {}, contactHistoryBody: () => '', mountContactHistory() {}, ...extra });
   vm.runInContext(source.slice(source.indexOf('function mailRecipientDetails(')), context);
   return context;
 }
@@ -96,12 +112,29 @@ test('advanced filters search only mail and retain folder/unread/flag constraint
   await context.searchMailbox('*', 'flagged', 0, { folder: 'inbox' });
   assert.equal(calls.length, 1); assert.equal(calls[0].query, 'isflagged:true');
 });
+test('date search skips filtered candidate pages without losing the raw Exchange offset', async () => {
+  const calls = [];
+  const context = renderer({ timeZone: 'Europe/Moscow', window: { asterMailSearch: S },
+    api: async (_operation, data) => {
+      calls.push(data);
+      return data.offset ? { items: [{ date: '2026-03-28T21:00:00Z' }], nextOffset: 3, more: true } :
+        { items: [{ date: '2026-03-28T20:59:59Z' }], nextOffset: 2, more: true };
+    },
+  });
+  const criteria = { start: '2026-03-29', end: '2026-03-29', folder: 'inbox' };
+  const page = await context.searchMailbox(S.query(criteria), 'unread', 0, criteria);
+  assert.equal(page.items.length, 1);
+  assert.equal(page.nextOffset, 3);
+  assert.equal(page.more, true);
+  assert.deepEqual(calls.map(call => call.offset), [0, 2]);
+  assert.ok(calls.every(call => call.folder === 'inbox' && call.query === '(received:03/27/2026..03/31/2026) AND read:no'));
+});
 test('demo filters require the requested sender, To recipient, UTC day, folder and attachment state together', () => {
   const message = { from: { name: 'Alex', email: 'alex@example.com' }, to: [{ email: 'to@example.com' }], cc: [{ email: 'cc@example.com' }], folder: 'inbox', hasAttachments: true, date: '2026-11-10T23:59:59Z', subject: 'Budget', text: 'Report', attachments: [] };
   const criteria = { from: 'alex', to: 'to@example.com', folder: 'inbox', start: '2026-11-10', end: '2026-11-10', attachments: 'yes', text: 'report' };
-  assert.equal(S.matches(message, criteria), true);
-  for (const patch of [{ to: 'cc@example.com' }, { from: 'other' }, { folder: 'sentitems' }, { end: '2026-11-09', start: '' }, { attachments: 'no' }]) assert.equal(S.matches(message, { ...criteria, ...patch }), false);
-  assert.equal(S.matches({ ...message, date: null }, criteria), false);
+  assert.equal(S.matches(message, criteria, 'UTC'), true);
+  for (const patch of [{ to: 'cc@example.com' }, { from: 'other' }, { folder: 'sentitems' }, { end: '2026-11-09', start: '' }, { attachments: 'no' }]) assert.equal(S.matches(message, { ...criteria, ...patch }, 'UTC'), false);
+  assert.equal(S.matches({ ...message, date: null }, criteria, 'UTC'), false);
 });
 test('one failed search source preserves other results and reports the failure; mail paging stays independent', async () => {
   const calls = [];

@@ -3,14 +3,14 @@ const assert = require('node:assert/strict');
 const { OWAClient } = require('../desktop/owa.cjs');
 const outgoing = require('../desktop/owa-outgoing.cjs');
 const values = { to: 'anna@example.com', cc: '', bcc: 'hidden@example.com', subject: 'Subject <&>', body: 'Hello', bodyHtml: '<p>Hello <b>team</b></p>' };
-function fixture(handler = () => undefined) {
+function fixture(handler = () => undefined, useEws) {
   const calls = [];
   const raw = { ItemId: { Id: 'draft', ChangeKey: 'fresh' }, ItemClass: 'IPM.Note', IsDraft: true, Subject: '', Body: { BodyType: 'HTML', Value: '<p>Full</p>' }, ToRecipients: [{ EmailAddress: 'anna@example.com' }] };
-  const client = new OWAClient({ server: 'https://mail.example.com' }, async (url, options) => {
+  const client = new OWAClient({ server: 'https://mail.example.com', useEws }, async (url, options) => {
     assert.ok(url.startsWith('https://mail.example.com/owa/service.svc?'));
     assert.ok(!url.includes('/EWS/'));
     const action = options.headers.Action, payload = JSON.parse(options.body);
-    calls.push({ action, payload });
+    calls.push({ action, payload, followRedirects: options.followRedirects });
     const response = await handler(action, payload, raw);
     if (response) return response;
     return { status: 200, text: JSON.stringify({ Body: { ResponseMessages: { Items: [{ ResponseCode: 'NoError', ...(action === 'GetItem' ? { Items: [raw] } : ['CreateItem', 'UpdateItem'].includes(action) ? { Items: [{ ItemId: { Id: 'draft', ChangeKey: action === 'UpdateItem' ? 'updated' : 'created' } }] } : {}) }] } } }) };
@@ -30,6 +30,23 @@ test('fixture-only JSON creation preserves HTML and explicit To/Cc/Bcc, and retu
   const g = fixture(); await outgoing.create(g.client, { ...values, bodyHtml: undefined });
   assert.equal(g.calls[0].payload.Body.Items[0].Body.BodyType, 'Text');
   assert.equal(g.calls[0].payload.Body.MessageDisposition, 'SendAndSaveCopy');
+});
+test('OWA-only entry points send and edit without SOAP; redirects never replay a write', async () => {
+  const f = fixture(() => undefined, false);
+  assert.equal(await f.client.send(values), true);
+  assert.equal(await f.client.draft(values), true);
+  assert.deepEqual(await f.client.editDraft({ ...values, action: 'save', ref: { id: 'draft', changeKey: 'fresh' } }), { id: 'draft', changeKey: 'updated' });
+  assert.deepEqual(f.calls.map(call => call.action), ['CreateItem', 'CreateItem', 'GetItem', 'UpdateItem']);
+  assert.ok(f.calls.filter(call => call.action !== 'GetItem').every(call => call.followRedirects === false));
+  f.calls.length = 0;
+  await assert.rejects(f.client.ews('GetInboxRules', ''), /требует EWS/);
+  await assert.rejects(f.client.send({ ...values, meeting: {}, kind: 'forward' }), /требуют EWS/);
+  await assert.rejects(f.client.send({ ...values, attachments: [{ name: 'x', content: 'eA==' }] }), /Продолжите в OWA/);
+  assert.deepEqual(f.calls, []);
+
+  const lost = fixture(() => ({ status: 307, text: '' }), false);
+  await assert.rejects(lost.client.send(values), error => error.sendOutcome && /HTTP 307/.test(error.message));
+  assert.deepEqual(lost.calls.map(call => call.action), ['CreateItem']);
 });
 test('reply, reply-all and forward read a fresh source version and retain explicit recipient overrides', async () => {
   for (const [kind, type] of [['reply', 'ReplyToItem'], ['reply-all', 'ReplyAllToItem'], ['forward', 'ForwardItem']]) {

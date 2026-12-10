@@ -24,6 +24,7 @@ class OWAClient {
   constructor(account, transport, cookieToken, clearCookies = async () => {}, imageTransport = null) {
     this.origin = P.normalizeServer(account.server, account.allowHttp === true);
     this.account = account;
+    this.owaOnly = account.useEws === false;
     this.transport = transport;
     this.cookieToken = cookieToken;
     this.clearCookies = clearCookies;
@@ -86,7 +87,7 @@ class OWAClient {
     }
     finally { if (['CreateItem', 'SendItem', 'UpdateItem', 'MoveItem', 'DeleteItem'].includes(action)) this.mailCache.clear({ preserveImages: true }); }
   }
-  async requestJSON(action, payload, { retry = true, headerBody = false } = {}) {
+  async requestJSON(action, payload, { retry = true, headerBody = false, followRedirects = true } = {}) {
     if (['CreateItem', 'UpdateItem', 'MoveItem', 'DeleteItem', 'SendItem'].includes(action)) retry = false;
     if (!this.canary) await this.authenticate();
     const body = JSON.stringify(payload);
@@ -97,7 +98,7 @@ class OWAClient {
         'X-OWA-ActionId': '-100', 'X-OWA-Attempt': '1', 'X-Requested-With': 'XMLHttpRequest',
         Origin: this.origin, Referer: `${this.origin}/owa/`,
         ...(headerBody ? { 'X-OWA-UrlPostData': encodeURIComponent(body) } : {}),
-      }, body: headerBody ? undefined : body,
+      }, body: headerBody ? undefined : body, ...(followRedirects ? {} : { followRedirects: false }),
     });
     if ([401, 440, 449].includes(response.status)) {
       this.canary = null;
@@ -106,7 +107,7 @@ class OWAClient {
       throw Object.assign(new Error(tr('Сессия истекла. Соединение восстанавливается; операция не повторялась.')), { connectionError: true });
     }
     checkConnectionStatus(response.status);
-    if (response.status >= 400) throw Object.assign(new Error(`OWA ${action}: HTTP ${response.status}`), { status: response.status });
+    if (response.status >= (followRedirects ? 400 : 300)) throw Object.assign(new Error(`OWA ${action}: HTTP ${response.status}`), { status: response.status });
     let json;
     try { json = JSON.parse(response.text.replace(/^\uFEFF/, '')); } catch {
       if (/^\s*(?:<!doctype|<html|<form)/i.test(response.text)) {
@@ -117,6 +118,7 @@ class OWAClient {
     }
     if (action === 'GetUserAvailabilityInternal' && availability.rows(json, payload.request.Body.MailboxDataArray.length)) return json;
     if (action === 'GetOwaUserConfiguration' && !json.Body && (json.UserSessionSettings || json.SessionSettings)) return P.checkJSON({ Body: json });
+    if (['GetMailboxMessageConfiguration', 'GetInboxRule', 'NewInboxRule', 'SetInboxRule'].includes(action) && json && typeof json === 'object' && !Array.isArray(json) && !json.Body && !json.error) return P.checkJSON({ Body: json });
     return P.checkJSON(json);
   }
   async ews(action, xml) {
@@ -124,6 +126,7 @@ class OWAClient {
     finally { if (['CreateItem', 'CreateAttachment', 'SendItem', 'UpdateItem', 'MoveItem', 'DeleteItem', 'UpdateInboxRules', 'MarkAllItemsAsRead', 'CreateFolder', 'UpdateFolder', 'MoveFolder'].includes(action)) this.mailCache.clear({ preserveImages: true }); }
   }
   async requestSOAP(action, xml) {
+    if (this.owaOnly) throw new Error(tr('Эта операция требует EWS. Продолжите в браузерном OWA.'));
     if (!this.canary) await this.authenticate();
     // Sending is deliberately never retried: a lost reply does not mean the server did not send.
     const response = await this.transport(`${this.origin}/EWS/Exchange.asmx`, {
@@ -133,7 +136,7 @@ class OWAClient {
       }, body: xml,
     });
     if ([401, 440, 449].includes(response.status)) this.canary = null;
-    if (response.status >= 400) throw new Error(`EWS ${action}: HTTP ${response.status}${tr(". Проверьте доступность /EWS/Exchange.asmx. Операция не повторялась.")}`);
+    if (response.status >= 400) throw Object.assign(new Error(`EWS ${action}: HTTP ${response.status}${tr(". Проверьте доступность /EWS/Exchange.asmx. Операция не повторялась.")}`), { status: response.status });
     return P.parseSOAP(response.text, action);
   }
   async identity() {
@@ -259,6 +262,11 @@ class OWAClient {
     return true;
   }
   async outgoing(data, save) {
+    if (this.owaOnly) {
+      if (data.meeting) throw new Error(tr('Ответы и пересылка приглашений требуют EWS. Продолжите в браузерном OWA.'));
+      await require('./owa-outgoing.cjs').create(this, data, save);
+      return true;
+    }
     const attachments = data.attachments || [];
     if (!Array.isArray(attachments) || attachments.length > 100) throw new Error(tr('Слишком много вложений'));
     let size = 0;
@@ -291,23 +299,38 @@ class OWAClient {
     const xml = P.sendSOAP(data, save || attachments.length > 0, { automaticRecipients, explicitRecipients: Boolean(meeting) });
     let response;
     try { response = await this.ews('CreateItem', xml); }
-    catch (error) { throw new Error(`${error.message}${tr("\nРезультат операции может быть неизвестен. Проверьте «Черновики»")}${save ? '' : tr(' и «Отправленные»')} ${tr("в OWA перед повтором. Операция не повторялась.")}`); }
+    catch (error) {
+      const message = `${error.message}${tr("\nРезультат операции может быть неизвестен. Проверьте «Черновики»")}${save ? '' : tr(' и «Отправленные»')} ${tr("в OWA перед повтором. Операция не повторялась.")}`;
+      if (!save && !attachments.length) throw require('./send-outcome.cjs').uncertainSend(error, message);
+      throw new Error(message);
+    }
     if (!attachments.length) return true;
     const draft = P.walk(response, o => o.ItemId?.['@_Id'])[0]?.ItemId;
     const draftID = draft?.['@_Id'];
     if (!draftID) throw new Error(tr('Черновик создан, но сервер не вернул его ID. Проверьте папку «Черновики».'));
+    let sendAttempted = false;
     try {
       if (!draft['@_ChangeKey']) throw new Error(tr('Exchange не вернул ChangeKey черновика'));
       const attached = await this.ews('CreateAttachment', P.soap(`<m:CreateAttachment><m:ParentItemId Id="${P.escapeXML(draftID)}" ChangeKey="${P.escapeXML(draft['@_ChangeKey'])}"/><m:Attachments>${attachments.map(a => `<t:FileAttachment><t:Name>${P.escapeXML(a.name)}</t:Name><t:ContentType>${P.escapeXML(a.type || 'application/octet-stream')}</t:ContentType>${a.inline ? `<t:ContentId>${P.escapeXML(a.contentId)}</t:ContentId>` : ''}<t:IsInline>${a.inline === true}</t:IsInline><t:Content>${a.content}</t:Content></t:FileAttachment>`).join('')}</m:Attachments></m:CreateAttachment>`));
       const latest = P.walk(attached, o => o['@_RootItemChangeKey']).at(-1);
       if (!save && (!latest?.['@_RootItemChangeKey'] || latest['@_RootItemId'] !== draftID)) throw new Error(tr('Exchange не вернул актуальный ChangeKey черновика после вложений'));
-      if (!save) await this.ews('SendItem', P.soap(`<m:SendItem SaveItemToFolder="true"><m:ItemIds><t:ItemId Id="${P.escapeXML(draftID)}" ChangeKey="${P.escapeXML(latest['@_RootItemChangeKey'])}"/></m:ItemIds><m:SavedItemFolderId><t:DistinguishedFolderId Id="sentitems"/></m:SavedItemFolderId></m:SendItem>`));
-    } catch (error) { throw new Error(`${error.message}${tr("\nЧерновик уже создан. Проверьте «Черновики» и «Отправленные» перед повторной отправкой.")}`); }
+      if (!save) {
+        const request = P.soap(`<m:SendItem SaveItemToFolder="true"><m:ItemIds><t:ItemId Id="${P.escapeXML(draftID)}" ChangeKey="${P.escapeXML(latest['@_RootItemChangeKey'])}"/></m:ItemIds><m:SavedItemFolderId><t:DistinguishedFolderId Id="sentitems"/></m:SavedItemFolderId></m:SendItem>`);
+        sendAttempted = true;
+        await this.ews('SendItem', request);
+      }
+    } catch (error) {
+      const message = `${error.message}${tr("\nЧерновик уже создан. Проверьте «Черновики» и «Отправленные» перед повторной отправкой.")}`;
+      if (sendAttempted) throw require('./send-outcome.cjs').uncertainSend(error, message, { draftId: draftID });
+      throw new Error(message);
+    }
     return true;
   }
   async send(data) { return this.outgoing(data, false); }
   async draft(data) { return this.outgoing(data, true); }
-  async editDraft(data) { return require('./mail-drafts.cjs').run(this, data); }
+  async editDraft(data) {
+    return this.owaOnly ? require('./owa-outgoing.cjs').edit(this, data) : require('./mail-drafts.cjs').run(this, data);
+  }
   async search(data) {
     if (data.folder !== undefined && (typeof data.folder !== 'string' || data.folder.length > 16000 || /[\u0000-\u001f]/.test(data.folder) || data.folder && !data.folder.trim())) throw new Error(tr('Проверьте папку поиска.'));
     if ((!data.kind || data.kind === 'mail') && data.folder && typeof data.query === 'string' && data.query.trim() === '*') {
@@ -430,18 +453,28 @@ class OWAClient {
     const checked = require('./raster-images.cjs').inspect(image);
     return { dataURL: checked.dataURL, decodedBytes: checked.decodedBytes };
   }
-  async contentImages(data) {
+  async contentImages(data, settings) {
     if (!['message', 'event'].includes(data.kind)) throw new Error(tr('Некорректный тип содержимого'));
     const current = data.kind === 'event' ? await this.eventDetails(data.ref) : await this.message(data.ref);
-    return require('./content-images.cjs').load(current, id => this.mailCache.get(`image:attachment:${id}`, async () => {
+    const images = require('./content-images.cjs');
+    const allowed = images.imagePolicy(this.origin, settings, data.allowRemote === true);
+    return images.load(current, id => this.mailCache.get(`image:attachment:${id}`, async () => {
+      if (this.owaOnly && data.kind === 'message') {
+        const { rasterType, inspect } = require('./raster-images.cjs');
+        const bytes = await this.attachment(id);
+        if (bytes.length > 5 * 1024 * 1024) throw new Error(tr('Изображение превышает 5 МБ'));
+        const image = { ContentType: rasterType(bytes), Content: bytes.toString('base64') };
+        inspect(image); // Never cache a failed image read.
+        return image;
+      }
       const response = await this.ews('GetAttachment', P.soap(`<m:GetAttachment><m:AttachmentIds><t:AttachmentId Id="${P.escapeXML(id)}"/></m:AttachmentIds></m:GetAttachment>`));
       const image = P.walk(response, o => o.Content !== undefined && o.ContentType !== undefined)[0];
       if (!image) throw new Error(tr('Exchange не вернул изображение'));
       calendarEvents.imageData(image);
       return image;
-    }, { ttl: 300000 }), this.imageTransport ? url => this.mailCache.get(`image:remote:${url}`, async () => {
-      const image = await this.imageTransport(url); calendarEvents.imageData(image); return image;
-    }, { ttl: 300000 }) : null, this.origin, { inlineOnly: data.inlineOnly === true });
+    }, { ttl: 300000 }), this.imageTransport ? url => this.mailCache.get(`image:remote:${JSON.stringify([url, settings?.imageAllow, settings?.imageDeny, settings?.blockExternalImages === true, data.allowRemote === true])}`, async () => {
+      const image = await this.imageTransport(url, allowed); calendarEvents.imageData(image); return image;
+    }, { ttl: 300000 }) : null, this.origin, { inlineOnly: data.inlineOnly === true, allowed });
   }
 
   async createEvent(data) { await this.ews('CreateItem', P.eventSOAP(data)); return true; }
@@ -503,17 +536,20 @@ class OWAClient {
     this.photoCache.set(key, { image, expires: Date.now() + 30 * 60000 });
     return image;
   }
-  async signature() {
-    const configuration = await this.ews('GetUserConfiguration', P.soap('<m:GetUserConfiguration><m:UserConfigurationName Name="OWA.UserOptions"><t:DistinguishedFolderId Id="root"/></m:UserConfigurationName><m:UserConfigurationProperties>Dictionary</m:UserConfigurationProperties></m:GetUserConfiguration>'));
-    const signature = P.signatureFromConfiguration(configuration);
+  async signature(_input, settings) {
+    const signature = this.owaOnly
+      ? P.signatureFromOwa(await this.call('GetMailboxMessageConfiguration', {}, { headerBody: true }))
+      : P.signatureFromConfiguration(await this.ews('GetUserConfiguration', P.soap('<m:GetUserConfiguration><m:UserConfigurationName Name="OWA.UserOptions"><t:DistinguishedFolderId Id="root"/></m:UserConfigurationName><m:UserConfigurationProperties>Dictionary</m:UserConfigurationProperties></m:GetUserConfiguration>')));
     signature.html = signature.html.replace(/(<img\b[^>]*\bsrc\s*=\s*)(["'])([^"']*)\2/gi, (all, prefix, quote, src) => {
       if (!src.startsWith('/') || src.startsWith('//')) return all;
       return `${prefix}${quote}${this.origin}${src}${quote}`;
     });
-    const loaded = await require('./content-images.cjs').load({ html: signature.html, attachments: [] }, null, async src => {
+    const images = require('./content-images.cjs');
+    const allowed = images.imagePolicy(this.origin, settings);
+    const loaded = await images.load({ html: signature.html, attachments: [] }, null, async src => {
       if (!this.imageTransport) throw new Error(tr('Внешние изображения недоступны'));
-      return this.imageTransport(src);
-    }, this.origin);
+      return this.imageTransport(src, allowed);
+    }, this.origin, { allowed });
     return { ...signature, ...loaded };
   }
   async attachment(id) {

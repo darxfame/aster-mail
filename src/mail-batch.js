@@ -1,5 +1,8 @@
 /* Bulk mail uses the existing OWA operations; selection never means the whole mailbox. */
 let mailSelection = new Set(), mailSelectionScope = '', mailSelectionAnchor, mailBatchBusy = false;
+function mailActionIds(id) {
+  return mailSelection.has(id) ? [...mailSelection] : [id];
+}
 function mailSelectionKey() {
   return JSON.stringify([state.account?.sessionId || (state.demo ? 'demo' : ''), state.view, state.folder, state.query, state.filter, state.mailSearch?.criteria.folder]);
 }
@@ -42,7 +45,7 @@ function renderMailBatchToolbar() {
   const actions = [['read', tr('Прочитать')], ['unread', tr('Не прочитано')], ['move', tr('В папку…')], ['archive', tr('В архив')], ['trash', tr('В корзину')]];
   target.innerHTML = `<div class="mail-selection-bar"><label><input type="checkbox" data-mail-select-all aria-label="${tr("Выбрать загруженные письма, до 100")}" ${fullySelected ? 'checked' : ''} ${disabled}> <span>${tr("Выбрано:")} ${count}</span></label><button type="button" data-mail-batch="clear" ${disabled}>${tr("Снять выбор")}</button></div>
     <div class="mail-batch-actions" role="group" aria-label="${tr("Действия с выбранными письмами")}">${actions.map(([action, label]) => `<button type="button" class="secondary" data-mail-batch="${action}" ${disabled}>${label}</button>`).join('')}</div>
-    <p class="mail-batch-note" role="status">${mailBatchBusy ? tr('Обрабатываем выбранные письма…') : tr('Выбраны только загруженные письма. Удаление переносит в корзину.')}</p>`;
+    <p class="mail-batch-note" role="status">${mailBatchBusy ? tr('Обрабатываем выбранные письма…') : count === 100 ? tr('Достигнут предел одной операции. Прокрутите список, чтобы загрузить больше писем для следующей группы, или сузьте результаты поиском.') : tr('Выбраны только загруженные письма. Удаление переносит в корзину.')}</p>`;
   const all = target.querySelector('[data-mail-select-all]');
   if (all) all.indeterminate = !fullySelected;
   restoreFocus();

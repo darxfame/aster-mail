@@ -62,13 +62,13 @@ test('a superseded login cannot publish a client or credentials after another ac
     authenticate() { return new Promise(resolve => { this.finish = resolve; }); }
   }
   const context = vm.createContext({ WaitingReplies: require('../desktop/waiting-replies.cjs').WaitingReplies, MailReminders: require('../desktop/mail-reminders.cjs').MailReminders, tr: value => value, i18n: { language: 'ru', setLanguage() {} }, updateTrayMenu() {},
-    mcpBridge: undefined, moduleHost: undefined, moduleProfile: undefined, composeWindows: undefined, OWAClient: FakeClient, client: null, connection: null, account: null, accountEpoch: 0, connectAttempt: 0, quitting: false, resettingLocalData: false, AbortController,
+    mcpBridge: undefined, moduleHost: undefined, moduleProfile: undefined, composeWindows: undefined, OWAClient: FakeClient, client: null, connection: null, account: null, accountEpoch: 0, connectAttempt: 0, activeServerWrites: 0, quitting: false, resettingLocalData: false, AbortController,
     attachmentPreviews: undefined, attachmentFiles: { clear: async () => {} },
     crypto: require('node:crypto'), normalizeServer: value => new URL(value).origin,
     session: { fromPartition: id => { const value = { id, clearStorageData: async () => {}, cookies: { get: async () => [{ value: id }] } }; sessions.push(value); return value; } },
     createTransport: (_net, account, session, signal) => Object.assign(() => {}, { account, session, signal }), net: {}, fetchContentImage() {},
     localStore: { saveLoginHint: async (account, guard) => { guard(); hints.push(account.username); }, requireEncryption() {}, load: async (_owner, guard) => { guard(); return {}; }, saveCredentials: async (account, guard) => { guard(); saved.push(account.username); }, removeCredentials: async guard => guard() },
-    dismissedMeetings: new Set(), refreshPrivacy: async () => {}, mailAlerts: [], publishMailAlerts() {}, NotificationTracker: class {}, preferences: () => ({ preview: false }), refreshWidget() {}, activeNotifications: new Set(), pollNotifications() {},
+    dismissedMeetings: new Set(), refreshPrivacy: async () => {}, mailAlerts: [], publishMailAlerts() {}, NotificationTracker: class {}, preferences: () => ({ preview: false }), refreshWidget() {}, activeNotifications: new Set(), pollNotifications() {}, registerPrivacyShortcut() {}, mcpAccess: { retire() {} },
   });
   vm.runInContext(mainSource.slice(mainSource.indexOf('function retireAccount('), mainSource.indexOf('\nconst methods')), context);
   const first = context.connect({ server: 'https://mail.example.com', username: 'alice', password: 'fictional-A' }, true);
@@ -78,6 +78,11 @@ test('a superseded login cannot publish a client or credentials after another ac
   attempts[1].finish(); const connected = await second;
   attempts[0].finish(); await assert.rejects(first, /Сессия аккаунта завершена/);
   assert.equal(context.client.account.username, 'bob'); assert.equal(connected.username, 'bob');
+  assert.equal(connected.useEws, false);
+  context.activeServerWrites = 1;
+  await assert.rejects(context.connect({ server: 'https://mail.example.com', username: 'bob', password: 'fictional-B', useEws: true }, false), /Дождитесь завершения/);
+  context.activeServerWrites = 0;
+  assert.equal(context.client.account.username, 'bob');
   assert.deepEqual(hints, ['bob']); assert.deepEqual(saved, ['bob']); assert.equal(attempts[0].transport.signal.aborted, true); assert.equal(attempts[0].account.password, '');
   assert.notEqual(attempts[0].transport.session.id, attempts[1].transport.session.id);
   assert.equal(await attempts[1].cookieToken(), sessions[2].id);
@@ -86,9 +91,9 @@ test('a superseded login cannot publish a client or credentials after another ac
   let finishEncryption;
   context.localStore.requireEncryption = () => new Promise(resolve => { finishEncryption = resolve; });
   const delayed = context.connect({ server: 'https://mail.example.com', username: 'charlie', password: 'fictional-C' }, true);
-  const replacement = context.connect({ server: 'https://mail.example.com', username: 'dave', password: 'fictional-D' }, false);
+  const replacement = context.connect({ server: 'https://mail.example.com', username: 'dave', password: 'fictional-D', useEws: true }, false);
   await new Promise(resolve => setImmediate(resolve));
-  attempts[2].finish(); await replacement;
+  attempts[2].finish(); assert.equal((await replacement).useEws, true);
   finishEncryption(); await assert.rejects(delayed, /Сессия аккаунта завершена/);
   assert.equal(context.client.account.username, 'dave'); assert.equal(attempts.length, 3);
 });

@@ -23,17 +23,72 @@
     } catch { return false; }
   }
   if (typeof module !== 'undefined') { module.exports = { styleAllowed, isTrackingImage }; return; }
+  const length = '(?:0|[1-9]\\d{0,3}(?:px|pt)|[0-9]{1,2}(?:\\.\\d{1,2})?(?:em|rem|%)|100%)';
+  const dimension = new RegExp(`^(?:auto|${length})$`);
+  const spacing = new RegExp(`^${length}(?: ${length}){0,3}$`);
+  const radiusLength = '(?:0|[0-9]+(?:\\.[0-9]+)?(?:px|pt|pc|cm|mm|in|q|em|rem|ex|ch|vw|vh|vmin|vmax|%))';
+  const cornerRadius = new RegExp(`^${radiusLength}(?: ${radiusLength})?$`);
+  const readerLayout = {
+    display: /^(?:block|inline|inline-block|flex|inline-flex|grid|inline-grid|table|inline-table|table-row|table-cell)$/,
+    'white-space': /^(?:nowrap|normal|pre-wrap|pre-line)$/,
+    'line-height': /^(?:normal|[1-3](?:\.\d{1,2})?|[1-9]\d?(?:px|pt)|[1-3]\d\d%)$/,
+    'flex-direction': /^(?:row|row-reverse|column|column-reverse)$/,
+    'flex-wrap': /^(?:nowrap|wrap|wrap-reverse)$/,
+    'align-items': /^(?:normal|start|end|center|baseline|stretch|flex-start|flex-end)$/,
+    'justify-content': /^(?:normal|start|end|center|space-between|space-around|space-evenly|flex-start|flex-end)$/,
+    'flex-grow': /^[0-9]$/, 'flex-shrink': /^[0-9]$/,
+    'table-layout': /^(?:auto|fixed)$/, 'border-collapse': /^(?:collapse|separate)$/,
+    'overflow-x': /^(?:visible|hidden|clip)$/, 'overflow-y': /^(?:visible|hidden|clip)$/,
+    float: /^(?:left|right|none)$/, clear: /^(?:left|right|both|none)$/,
+    'grid-template-columns': new RegExp(`^(?:${length}|auto|[1-9]fr)(?: (?:${length}|auto|[1-9]fr)){0,7}$`),
+  };
+  for (const name of ['width', 'max-width', 'min-width', 'height', 'max-height', 'min-height', 'flex-basis']) readerLayout[name] = dimension;
+  for (const name of ['row-gap', 'column-gap', 'border-spacing']) readerLayout[name] = spacing;
+  for (const edge of ['top', 'right', 'bottom', 'left']) {
+    readerLayout[`margin-${edge}`] = dimension;
+    readerLayout[`padding-${edge}`] = spacing;
+    readerLayout[`border-${edge}-width`] = /^(?:0|[1-8](?:px|pt))$/;
+    readerLayout[`border-${edge}-style`] = /^(?:none|solid|dashed|dotted)$/;
+    readerLayout[`border-${edge}-color`] = styles.color;
+  }
+  for (const corner of ['top-left', 'top-right', 'bottom-left', 'bottom-right']) readerLayout[`border-${corner}-radius`] = cornerRadius;
+  const readerProperties = [...new Set([...Object.keys(styles), ...Object.keys(readerLayout)])];
+  function readerDeclarations(style) {
+    return readerProperties.flatMap(name => {
+      const value = style.getPropertyValue(name).trim();
+      return styleAllowed(name, value) || readerLayout[name]?.test(value) ? [[name, value]] : [];
+    });
+  }
+  function inlineReaderStyles(doc) {
+    const css = [...doc.querySelectorAll('style')].map(node => { const text = node.textContent; node.remove(); return text; }).join('\n');
+    if (!css || css.length > 64000) return;
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(css);
+    // Merge static rules into inert elements. Only allowlisted declarations reach the iframe.
+    const rules = [...sheet.cssRules].filter(rule => rule instanceof CSSStyleRule);
+    for (const rule of rules.slice(0, 120).reverse()) {
+      const declarations = readerDeclarations(rule.style);
+      if (!declarations.length) continue;
+      let matches;
+      try { matches = doc.body.querySelectorAll(rule.selectorText); }
+      catch { continue; }
+      for (const node of matches) {
+        for (const [name, value] of declarations) if (!node.style.getPropertyValue(name)) node.style.setProperty(name, value);
+      }
+    }
+  }
   const darkSurface = [41, 42, 46];
   const luminance = rgb => rgb.map(value => value / 255).map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4).reduce((sum, value, i) => sum + value * [0.2126, 0.7152, 0.0722][i], 0);
   function sanitize(html, { dark = false, images = false, preserveBackgrounds = false, preserveBodyBackground = false, themeSurface = '' } = {}) {
     const wholeDocument = preserveBackgrounds || preserveBodyBackground;
     const safe = DOMPurify.sanitize(html, {
       WHOLE_DOCUMENT: wholeDocument,
-      ALLOWED_TAGS: ['div','p','br','span','b','strong','i','em','u','s','strike','sub','sup','font','a','blockquote','pre','code','ul','ol','li','h1','h2','h3','h4','hr','table','thead','tbody','tfoot','tr','td','th', ...(images ? ['img'] : []), ...(wholeDocument ? ['html', 'head', 'body'] : [])],
-      ALLOWED_ATTR: ['style','href','title','alt','src','width','height','colspan','rowspan','color','bgcolor','face','size','align'],
+      ALLOWED_TAGS: ['div','p','br','span','b','strong','i','em','u','s','strike','sub','sup','font','a','blockquote','pre','code','ul','ol','li','h1','h2','h3','h4','hr','table','thead','tbody','tfoot','tr','td','th', ...(images ? ['img'] : []), ...(wholeDocument ? ['html', 'head', 'body'] : []), ...(preserveBackgrounds ? ['style','section','center','colgroup','col'] : [])],
+      ALLOWED_ATTR: ['style','href','title','alt','src','width','height','colspan','rowspan','color','bgcolor','face','size','align', ...(preserveBackgrounds ? ['id','class','valign','nowrap','cellpadding','cellspacing'] : [])],
       ADD_DATA_URI_TAGS: ['img'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
     });
     const doc = new DOMParser().parseFromString(safe, 'text/html');
+    if (preserveBackgrounds) inlineReaderStyles(doc);
     let originalColor = '', originalBackground = '';
     if (wholeDocument) {
       originalColor = doc.body.style.color || doc.body.getAttribute('color') || '';
@@ -80,16 +135,25 @@
       if (node.tagName === 'IMG' && isTrackingImage(node.getAttribute('src'))) { node.remove(); return; }
       if (node.hasAttribute('color')) node.style.color = node.getAttribute('color');
       if (node.hasAttribute('bgcolor')) node.style.backgroundColor = node.getAttribute('bgcolor');
-      // Drop near-white fills before checking foreground contrast against the remaining surface.
-      if (isNearWhiteBackground(node.style.backgroundColor)) node.style.removeProperty('background-color');
+      if (isNearWhiteBackground(node.style.backgroundColor)) {
+        const structured = /flex|grid/.test(node.style.display) || /^(?:solid|dashed|dotted)$/.test(node.style.borderTopStyle) ||
+          node.style.borderRadius && node.childElementCount > 1 ||
+          /^(?:TABLE|TD|TH)$/.test(node.tagName) && node.querySelector('table, tr > td + td, tr > th + th');
+        if (!structured) node.style.removeProperty('background-color');
+      }
       if (node.hasAttribute('face')) node.style.fontFamily = node.getAttribute('face');
       if (node.hasAttribute('size')) node.style.fontSize = ({ 1:'10px', 2:'13px', 3:'16px', 4:'18px', 5:'24px', 6:'32px', 7:'48px' })[node.getAttribute('size')] || '';
-      if (node.hasAttribute('align')) node.style.textAlign = node.getAttribute('align');
-      const allowed = Object.keys(styles).map(name => [name, node.style.getPropertyValue(name).trim()]).filter(([name, value]) => styleAllowed(name, value));
-      if (preserveBackgrounds) for (const name of ['width', 'max-width']) {
-        const value = node.style.getPropertyValue(name).trim();
-        if (/^(?:auto|[1-9]\d{0,3}(?:px|pt)|(?:100|[1-9]\d?)(?:\.\d+)?%)$/.test(value)) allowed.push([name, value]);
+      if (node.hasAttribute('align')) {
+        const align = node.getAttribute('align').toLowerCase();
+        if (preserveBackgrounds && node.tagName === 'TABLE') {
+          if (['left', 'right'].includes(align) && !node.style.float) node.style.float = align;
+          if (align === 'center') node.style.marginLeft = node.style.marginRight = 'auto';
+        } else node.style.textAlign = align;
       }
+      if (node.hasAttribute('valign')) node.style.verticalAlign = node.getAttribute('valign');
+      if (node.hasAttribute('nowrap') && /^(?:TD|TH)$/.test(node.tagName)) node.style.whiteSpace = 'nowrap';
+      const allowed = preserveBackgrounds ? readerDeclarations(node.style)
+        : Object.keys(styles).map(name => [name, node.style.getPropertyValue(name).trim()]).filter(([name, value]) => styleAllowed(name, value));
       const surface = preserveBackgrounds ? surfaceFor(node) : previewSurface;
       if (node.tagName === 'IMG') {
         const width = node.getAttribute('width') || node.style.width.replace(/px$/, '');
@@ -97,11 +161,22 @@
         else node.removeAttribute('width');
       }
       node.removeAttribute('style');
-      for (const name of ['color','bgcolor','face','size','align','height']) node.removeAttribute(name);
+      for (const name of ['color','bgcolor','face','size','align','valign','nowrap','height']) node.removeAttribute(name);
       for (const [name, value] of allowed) {
         // Inherit readable text when an original color has too little contrast.
         if (dark && (name === 'background-color' && !preserveBackgrounds || name === 'color' && !readableColor(value, surface))) continue;
         node.style.setProperty(name, value);
+      }
+      if (preserveBackgrounds && node.tagName === 'TABLE' && !node.style.borderCollapse &&
+          allowed.some(([name, value]) => name.endsWith('-radius') && value.split(' ').some(size => parseFloat(size) > 0))) {
+        node.style.borderCollapse = 'separate';
+        if (!node.style.borderSpacing && !node.hasAttribute('cellspacing')) node.style.borderSpacing = '0';
+      }
+      if (preserveBackgrounds && node.style.whiteSpace === 'nowrap' && node.children.length === 0 && node.textContent.trim().length <= 16) {
+        // A short badge must be wide enough for its text, including padding.
+        if (!node.style.maxWidth) node.style.maxWidth = 'none';
+        const parent = node.parentElement;
+        if (parent?.style.width && parent.children.length === 1 && !parent.style.minWidth) parent.style.minWidth = 'min-content';
       }
       if (preserveBackgrounds && node.style.backgroundColor && !node.style.color) node.style.color = foreground(surface);
       if (node.tagName === 'A') {
@@ -112,7 +187,7 @@
     });
     return doc;
   }
-  function render(target, html, { dark, adaptToTheme = false, title, loadImages, openLink }) {
+  function render(target, html, { dark, adaptToTheme = false, title, loadImages, openLink, allowRemoteImages }) {
     const theme = adaptToTheme ? getComputedStyle(target) : null;
     const themeColor = (token, fallback) => {
       const value = theme?.getPropertyValue(token).trim();
@@ -126,7 +201,7 @@
       img.removeAttribute('src'); img.dataset.imageSource = src; img.hidden = true;
       img.alt ||= tr('Изображение'); img.title = tr('Загрузка изображения…');
     });
-    const imagesTask = doc.querySelector('img') ? Promise.resolve().then(loadImages) : Promise.resolve({ images: {}, errors: {} });
+    const imagesTask = doc.querySelector('img') ? Promise.resolve().then(() => loadImages(allowRemoteImages === true)) : Promise.resolve({ images: {}, errors: {} });
     imagesTask.catch(() => {}); // The frame's load listener reports the error.
     const frame = document.createElement('iframe'); frame.className = 'email-frame'; frame.title = title;
     // Scripts remain forbidden by both sandbox and CSP; same-origin lets the parent attach listeners.
@@ -146,7 +221,7 @@
         placeholder.className = 'aster-image-unavailable';
         placeholder.setAttribute('role', 'img');
         placeholder.setAttribute('aria-label', tr('Изображение недоступно'));
-        placeholder.textContent = tr('Изображение недоступно');
+        placeholder.textContent = '▧';
         // The placeholder may be inside a light authored box in a dark reader.
         // Inherit that box's readable colors instead of the iframe root colors.
         placeholder.style.setProperty('color', 'inherit', 'important');
@@ -165,6 +240,22 @@
       try {
         const result = await imagesTask;
         if (!frame.isConnected) return;
+        if (result.blocked && allowRemoteImages !== undefined) {
+          const notice = document.createElement('p');
+          notice.className = 'remote-image-notice';
+          notice.textContent = tr('Внешние изображения заблокированы');
+          if (!result.confirmedRemote) {
+            const button = document.createElement('button');
+            button.type = 'button'; button.className = 'secondary';
+            button.textContent = tr('Показать внешние изображения');
+            button.addEventListener('click', () => {
+              render(target, html, { dark, adaptToTheme, title, loadImages, openLink, allowRemoteImages: true });
+              target.querySelector('iframe')?.focus();
+            }, { once: true });
+            notice.append(' ', button);
+          }
+          target.prepend(notice);
+        }
         body.querySelectorAll('img').forEach(img => {
           const src = img.dataset.imageSource;
           if (result.images[src]) {
@@ -178,7 +269,7 @@
     });
     const background = themeSurface || doc.body.style.backgroundColor || 'transparent';
     const text = doc.body.style.color || themeColor('--text', dark ? '#eceef2' : '#4d5063'), line = dark ? '#49494d' : '#e4e4eb';
-    frame.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>:root{color-scheme:${scheme};background:transparent}body{background:${background};color:${text};margin:0}body{display:flow-root;font:13px/1.8 -apple-system,BlinkMacSystemFont,sans-serif;overflow-wrap:anywhere}body *{box-sizing:border-box;max-width:100%}a[href]{color:inherit!important;text-decoration:underline;cursor:pointer}img{max-width:100%;height:auto;object-fit:contain}.aster-image-unavailable{display:inline-block!important;font:12px/1.5 -apple-system,BlinkMacSystemFont,sans-serif!important;letter-spacing:normal!important;word-spacing:normal!important;white-space:normal!important;color:${text}!important;background:${background}!important;padding:4px 8px!important;border:1px solid ${line}!important;border-radius:4px;max-width:100%}table{border-collapse:collapse}body>table{margin-left:auto;margin-right:auto}td,th{padding:5px;border-color:${line}!important}p{margin:0 0 16px}pre{white-space:pre-wrap}blockquote{border-left:2px solid ${line};padding-left:14px}ul,ol{padding-left:24px}</style></head><body>${doc.body.innerHTML}</body></html>`;
+    frame.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>:root{color-scheme:${scheme};background:transparent}body{background:${background};color:${text};margin:0}body{display:flow-root;font:13px/1.8 -apple-system,BlinkMacSystemFont,sans-serif;overflow-wrap:break-word}body *{box-sizing:border-box;max-width:100%}a[href]{color:inherit!important;text-decoration:underline;cursor:pointer}img{max-width:100%;height:auto;object-fit:contain}.aster-image-unavailable{display:inline-block!important;font:12px/1.5 -apple-system,BlinkMacSystemFont,sans-serif!important;letter-spacing:normal!important;word-spacing:normal!important;white-space:nowrap!important;color:${text}!important;background:${background}!important;padding:1px 5px!important;border:1px solid ${line}!important;border-radius:4px;vertical-align:middle;line-height:1.2!important}table:not([cellspacing]){border-collapse:collapse}body>table{margin-left:auto;margin-right:auto}td,th{border-color:${line}}table:not([cellpadding])>:is(thead,tbody,tfoot)>tr>:is(td,th){padding:5px}p{margin:0 0 16px}pre{white-space:pre-wrap}blockquote{border-left:2px solid ${line};padding-left:14px}ul,ol{padding-left:24px}</style></head><body>${doc.body.innerHTML}</body></html>`;
     target.replaceChildren(frame);
   }
   root.asterRichContent = { render, sanitize };

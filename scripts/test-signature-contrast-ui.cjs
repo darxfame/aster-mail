@@ -102,6 +102,74 @@ app.whenReady().then(async () => {
       assert.equal(await js(`(() => { const d = document.querySelector('#message-body iframe').contentDocument; return Math.abs(d.querySelector('table').getBoundingClientRect().width - d.body.clientWidth) < 2; })()`), true, 'Full-width table layout is preserved');
       if (dark) await fs.writeFile(path.join(output,'authored-background.png'),(await window.webContents.capturePage()).toPNG());
     }
+    const report = `<style>
+      .report-card { display: flex; padding: 18px; gap: 16px; background: #f2f3f5; border: 1px solid #dfe1e6; border-radius: 6px; }
+      .report-main { flex: 1; min-width: 0; color: #172b4d; }
+      .report-meta { display: flex; flex-wrap: wrap; gap: 18px; }
+      .report-status { display: inline-block; white-space: nowrap; padding: 3px 6px; background: #0052cc; color: #fff; }
+      .report-main { background-image: url(https://external.example.test/pixel.png); position: fixed; }
+      </style><div class="report-card"><div style="width:24px"><img src="https://images/missing.png?s=64&#38;v=123" width="24"></div>
+      <div class="report-main"><h2>Fictional review with a long title</h2><div class="report-meta"><div>BRANCHES</div><div>REVIEWERS</div></div></div>
+      <div style="width:24px"><span class="report-status">OPEN</span></div></div>`;
+    await js(`window.asterRichContent.render(document.querySelector('#message-body'), ${JSON.stringify(report)}, {
+      dark: true, title: 'Fictional notification layout', loadImages: async () => ({ images: {}, errors: { 'https://images/missing.png?s=64&v=123': 'HTTP 404' } }), openLink(){} })`);
+    await waitFor('Boolean(document.querySelector("#message-body iframe")?.contentDocument?.querySelector(".aster-image-unavailable"))');
+    assert.deepEqual(await colors('.report-card'), ['rgb(242, 243, 245)', 'rgb(77, 80, 99)']);
+    assert.deepEqual(await colors('.report-status'), ['rgb(0, 82, 204)', 'rgb(255, 255, 255)']);
+    assert.equal(await js(`(() => {
+      const frame = document.querySelector('#message-body iframe'), doc = frame.contentDocument, view = frame.contentWindow;
+      const [branches, reviewers] = doc.querySelectorAll('.report-meta > div');
+      const placeholder = doc.querySelector('.aster-image-unavailable');
+      const main = view.getComputedStyle(doc.querySelector('.report-main'));
+      const status = doc.querySelector('.report-status');
+      return branches.offsetTop === reviewers.offsetTop && branches.offsetLeft < reviewers.offsetLeft &&
+        view.getComputedStyle(status).whiteSpace === 'nowrap' && status.scrollWidth === status.clientWidth &&
+        status.getBoundingClientRect().right <= doc.querySelector('.report-card').getBoundingClientRect().right &&
+        placeholder.offsetHeight < 26 && placeholder.title.includes('s=64&v=123') &&
+        main.position === 'static' && main.backgroundImage === 'none' && doc.querySelectorAll('style').length === 1;
+    })()`), true);
+    await fs.writeFile(path.join(output,'notification-layout.png'),(await window.webContents.capturePage()).toPNG());
+    const tableNotification = `<table style="width:100%"><tr><td bgcolor="#f4f5f7">
+      <table style="width:100%"><tr><td>Fictional table notification</td><td nowrap width="22"><span style="color:white;background:#0052cc">OPEN</span></td></tr></table>
+      <table align="left" cellpadding="0" cellspacing="0"><tr><td>BRANCHES</td></tr></table><table style="display:inline-table" cellpadding="2" cellspacing="3"><tr><td>REVIEWERS</td></tr></table>
+      <p style="clear:both">NEW ACTIVITY</p></td></tr></table>`;
+    await js(`window.asterRichContent.render(document.querySelector('#message-body'), ${JSON.stringify(tableNotification)}, { dark: true, title: 'Fictional table notification', openLink(){} })`);
+    await waitFor('Boolean(document.querySelector("#message-body iframe")?.contentDocument?.querySelector("table table"))');
+    assert.equal(await js(`(() => {
+      const frame = document.querySelector('#message-body iframe'), doc = frame.contentDocument, view = frame.contentWindow;
+      const [headline, branches, reviewers] = doc.querySelectorAll('table table');
+      const status = headline.querySelector('span'), card = doc.querySelector('body > table > tbody > tr > td');
+      return view.getComputedStyle(card).backgroundColor === 'rgb(244, 245, 247)' &&
+        status.getClientRects().length === 1 && view.getComputedStyle(branches).float === 'left' &&
+        view.getComputedStyle(reviewers).display === 'inline-table' && Math.abs(branches.getBoundingClientRect().top - reviewers.getBoundingClientRect().top) < 2;
+    })()`), true);
+    assert.deepEqual(await js(`(() => {
+      const frame = document.querySelector('#message-body iframe'), doc = frame.contentDocument, view = frame.contentWindow;
+      const [headline, branches, reviewers] = doc.querySelectorAll('table table');
+      return [...[headline, branches, reviewers].map(table => view.getComputedStyle(table.querySelector('td')).padding),
+        view.getComputedStyle(reviewers).borderCollapse, view.getComputedStyle(reviewers).borderSpacing];
+    })()`), ['5px', '0px', '2px', 'separate', '3px']);
+    const rounded = `<style>
+      #card[title="Rounded card"] { border-radius: 6.5px; background: #f2f3f5; overflow: hidden; }
+      .avatar[alt] { border-radius: 50%; }
+      </style><table id="card" title="Rounded card"><tr><td>
+      <img class="avatar" alt="Project avatar" src="https://images/avatar.png" width="32">
+      <span title="Badge" style="border-radius: 3.5px / 5px">OPEN</span>
+      </td></tr></table><table title="Square table"><tr><td>Square</td></tr></table>`;
+    const avatar = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=';
+    for (const dark of [false, true]) {
+      await js(`asterRichContent.render(document.querySelector('#message-body'), ${JSON.stringify(rounded)}, {
+        dark: ${dark}, title: 'Rounded notification', loadImages: async () => ({ images: { 'https://images/avatar.png': '${avatar}' } }), openLink(){} })`);
+      await waitFor('Boolean(document.querySelector("#message-body iframe")?.contentDocument?.querySelector("img:not([hidden])"))');
+      assert.deepEqual(await js(`(() => {
+        const frame = document.querySelector('#message-body iframe'), doc = frame.contentDocument, view = frame.contentWindow;
+        const style = selector => view.getComputedStyle(doc.querySelector(selector));
+        const card = style('[title="Rounded card"]'), square = style('[title="Square table"]');
+        return [card.borderTopLeftRadius, card.borderCollapse, card.borderSpacing, card.overflow,
+          style('img').borderTopLeftRadius, style('[title=Badge]').borderTopLeftRadius,
+          square.borderTopLeftRadius, square.borderCollapse];
+      })()`), ['6.5px', 'separate', '0px', 'hidden', '50%', '3.5px 5px', '0px', 'collapse']);
+    }
     console.log('PASS: signature contrast, dark-mode white HTML backgrounds, original light-mode colors, tinted sections, table layout and unsaved display changes.');
   } finally {
     window?.destroy();

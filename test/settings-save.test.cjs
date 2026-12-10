@@ -49,8 +49,9 @@ test('backend saves debug preferences without polling OWA and retains session gu
   const preferences = require('../desktop/notifications.cjs').preferences;
   for (const mode of ['connected', 'stale', 'retired', 'storage-failure']) {
     let saves = 0;
-    const context = vm.createContext({ require, tr: value => value, operation: 'saveNotifications', data: { sessionId: mode === 'stale' ? 'old' : 'current', timeZone: 'system', debugErrors: true },
+    const context = vm.createContext({ require: require('node:module').createRequire(require.resolve('../desktop/main.cjs')), tr: value => value, operation: 'saveNotifications', data: { sessionId: mode === 'stale' ? 'old' : 'current', timeZone: 'system', debugErrors: true },
       preferences, notificationSettings: preferences(), client: { syncId: 'current' }, connection: {},
+      registeredPrivacyShortcut: '', registerPrivacyShortcut: () => true,
       localStore: { async save(_value, guard) { saves++; if (mode === 'storage-failure') throw new Error('Local storage unavailable'); if (mode === 'retired') context.connection = {}; guard(); } },
       sharingPrivacy: {}, syncNotificationPrivacy() {}, i18n: { setLanguage() {} }, updateTrayMenu() {}, tracker: {}, mailAlerts: [], publishMailAlerts() {}, activeNotifications: new Set(),
       refreshPrivacy: async () => {}, refreshWidget() {}, pollNotifications() { assert.fail('Local settings must not poll OWA'); },

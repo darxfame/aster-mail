@@ -8,7 +8,8 @@ const { spawn } = require('node:child_process');
 const { createTools, tools } = require('../desktop/mcp-tools.cjs');
 const { MailCache } = require('../desktop/mail-cache.cjs');
 const { OWAClient } = require('../desktop/owa.cjs');
-function fixture() {
+const { McpAccess, toolClasses, normalize } = require('../desktop/mcp-access.cjs');
+function fixture(access = new McpAccess({ initial: { mailWrite: 'confirm', rules: 'confirm' } })) {
   const calls = [], approvals = [], writes = [];
   const active = new OWAClient({ server: 'https://mail.example.test', username: 'fictional', password: 'never-expose-this' }, async () => { throw new Error('Unexpected transport'); }, async () => 'fictional');
   active.syncId = 'session-a';
@@ -19,12 +20,13 @@ function fixture() {
   active.folderOperation = async data => { calls.push(['folder', data]); return true; };
   active.createMailRule = async data => { calls.push(['rule', data]); return true; };
   const state = { active, allowed: true };
-  const call = createTools({ current: () => state.active, confirm: async data => { approvals.push(data); return state.allowed; }, writing: delta => writes.push(delta) });
+  const call = createTools({ current: () => state.active, access, confirm: async data => { approvals.push(data); return state.allowed; }, writing: delta => writes.push(delta) });
   return { active, state, call, calls, approvals, writes };
 }
 test('MCP exposes mail and meeting tools, validates arguments, and returns no credentials', async () => {
   const f = fixture();
   assert.equal(tools.length, 61);
+  assert.ok(tools.every(tool => toolClasses(tool.name).length));
   assert.ok(tools.some(tool => tool.name === 'send_mail'));
   assert.equal(tools.some(tool => tool.name === 'execute_code'), false);
   assert.deepEqual(await f.call('get_account'), { connected: true, sessionId: 'session-a' });
@@ -41,7 +43,7 @@ test('MCP exposes mail and meeting tools, validates arguments, and returns no cr
 test('cancelled and invalid writes never mutate; approved writes use existing operations', async () => {
   const f = fixture(), sessionId = 'session-a';
   f.state.allowed = false;
-  await assert.rejects(f.call('move_mail', { sessionId, folder: 'target', refs: [{ id: 'a' }] }), /cancelled/);
+  await assert.rejects(f.call('move_mail', { sessionId, folder: 'target', refs: [{ id: 'a' }] }), { code: 'cancelled' });
   assert.equal(f.calls.some(([name]) => name === 'move'), false);
   assert.equal(f.approvals[0].messages[0].subject, 'Invoice');
   assert.deepEqual(f.writes, []);
@@ -67,7 +69,7 @@ test('bulk move preserves image cache, stops after an uncertain result, and neve
 });
 test('account retirement after approval or in a batch cannot write to another account', async () => {
   const f = fixture();
-  const call = createTools({ current: () => f.state.active, confirm: async () => { f.state.active = null; return true; } });
+  const call = createTools({ current: () => f.state.active, access: new McpAccess({ initial: { mailWrite: 'confirm' } }), confirm: async () => { f.state.active = null; return true; } });
   await assert.rejects(call('create_folder', { sessionId: 'session-a', name: 'Folder' }), /session ended/);
   assert.equal(f.calls.length, 0);
   f.state.active = f.active; let moved = 0;
@@ -88,9 +90,47 @@ test('stale reads are discarded and concurrent MCP writes are rejected', async (
   await assert.rejects(f.call('create_folder', { sessionId: 'session-a', name: 'Other' }), /in progress/);
   finish(true); await first;
 });
+test('all permission modes consume the shared limit and write a bounded, privacy-safe journal', async () => {
+  let clock = 0, sendCount = 0;
+  const access = new McpAccess({ limit: 3, clock: () => clock, now: () => clock });
+  const f = fixture(access), sessionId = 'session-a';
+  f.active.send = async () => { sendCount++; return true; };
+  const send = () => f.call('send_mail', { sessionId, to: ['paid@example.test'], body: 'Private body', signature: 'none' });
+  await assert.rejects(send(), { code: 'denied' });
+  assert.equal(f.calls.length, 0);
+  access.modes = normalize({ mailRead: 'confirm', send: 'allow' });
+  f.state.allowed = false;
+  await assert.rejects(f.call('read_mail', { sessionId, id: 'a' }), { code: 'cancelled' });
+  assert.equal(f.calls.length, 0, 'Reads require approval before fetching content');
+  await send();
+  await assert.rejects(send(), { code: 'rateLimited' });
+  assert.equal(sendCount, 1);
+  assert.deepEqual(access.recent().map(event => event.status), ['rateLimited', 'success', 'cancelled', 'denied']);
+  const sent = access.recent().find(event => event.status === 'success');
+  assert.deepEqual(sent.recipients, ['paid@example.test']);
+  assert.ok(sent.bytes > 0);
+  assert.doesNotMatch(JSON.stringify(access.recent()), /Private body|session-a/);
+  access.retire();
+  assert.ok(access.recent().every(event => !event.recipients));
+  assert.equal(access.recent().length, 4);
+  clock += 60000;
+  await send();
+  assert.equal(sendCount, 2);
+});
+test('changing permissions while approval is pending prevents a prepared send', async () => {
+  const access = new McpAccess({ initial: { send: 'confirm' } });
+  const f = fixture(access);
+  const call = createTools({ access, current: () => f.active, confirm: async () => {
+    access.modes = normalize({ send: 'deny' }); return true;
+  } });
+  f.active.send = () => assert.fail('Revoked send reached Exchange');
+  await assert.rejects(call('send_mail', { sessionId: 'session-a', to: ['paid@example.test'], body: 'Fictional', signature: 'none' }), { code: 'denied' });
+  assert.equal(access.recent()[0].status, 'denied');
+});
 test('real stdio subprocess negotiates MCP and reaches the authenticated loopback bridge', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'aster-mcp-'));
-  const bridge = await require('../desktop/mcp-bridge.cjs').start({ directory, version: 'test', current: () => ({ syncId: 'fictional', mailCache: new MailCache() }), confirm: async () => false });
+  const active = { syncId: 'fictional', mailCache: new MailCache() };
+  const bridge = await require('../desktop/mcp-bridge.cjs').start({ directory, version: 'test', current: () => active, confirm: async () => false });
   const child = spawn(process.execPath, [path.join(directory, 'mcp-stdio.cjs')], { stdio: ['pipe', 'pipe', 'pipe'] });
   t.after(async () => { child.kill(); await bridge.close(); await fs.rm(directory, { recursive: true, force: true }); });
   const replies = new Map(); let buffer = '', errors = '';

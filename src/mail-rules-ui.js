@@ -1,6 +1,7 @@
 let demoRules = [{ id: 'demo-rule', revision: 'demo', name: null, sender: 'anna@example.test', subject: '', folder: '', markRead: true, enabled: true, priority: 0, editable: true }];
 
 function mailRuleReadOnlyReason(reason) {
+  if (reason === 'owa') return tr('В режиме без EWS изменяйте правила в браузерном OWA.');
   if (reason === 'outlook') return tr('В ящике есть клиентские правила Outlook. Редактируйте правила через OWA или Outlook, чтобы сохранить их.');
   if (reason === 'server') return tr('Exchange сообщает, что правило повреждено или недоступно через EWS. Проверьте его в OWA или Outlook.');
   return tr('В этом правиле есть условия или действия, которые Aster пока не редактирует. Откройте правило в OWA или Outlook.');
@@ -8,7 +9,7 @@ function mailRuleReadOnlyReason(reason) {
 function mailRulesMarkup() {
   return `<div data-rules-intro><h3 class="settings-section-title">${tr('Правила входящей почты')}</h3>
     <p class="form-note">${tr('Правила применяются к новым письмам по порядку. Изменения сохраняются отдельно в Exchange.')}</p></div>
-    <div class="rules-actions" data-rules-toolbar><button type="button" class="primary" data-rules-new disabled>${tr('Создать правило')}</button><button type="button" class="secondary" data-rules-load>${tr('Загрузить из Exchange')}</button>${state.account?.server && !state.demo ? `<button type="button" class="secondary" data-rules-owa>${tr('Открыть OWA')}</button>` : ''}</div>
+    <div class="rules-actions" data-rules-toolbar><button type="button" class="primary" data-rules-new disabled>${tr('Создать правило')}</button><button type="button" class="secondary" data-rules-load>${tr('Загрузить из Exchange')}</button>${state.account?.server && !state.demo ? `<button type="button" class="secondary" data-rules-owa>${tr('Открыть правила в OWA')}</button>` : ''}</div>
     <p class="form-note" data-rules-status role="status"></p>${formError()}
     <div data-rules-list></div>
     <section class="rules-detail" data-rules-detail hidden>
@@ -49,7 +50,9 @@ function setupMailRules(panel) {
   const detail = panel.querySelector('[data-rules-detail]');
   const intro = panel.querySelector('[data-rules-intro]'), toolbar = panel.querySelector('[data-rules-toolbar]');
   const saveButton = form.querySelector('[data-rule-save]');
-  let items = [], folders = [], selected, pending = false, blocked = false;
+  let items = [], folders = [], selected, pending = false, blocked = false, owa = account?.useEws === false;
+  const sections = () => owa ? ruleSections.slice(0, 2).map(([key, label, addLabel, rows]) =>
+    [key, label, addLabel, rows.filter(([id]) => ['sender', 'subject', 'folder', 'markRead'].includes(id))]) : ruleSections;
   const current = () => panel.isConnected && $('#modal').open && state.account === account && state.demo === demo;
   const dirty = value => { panel.dataset.dirty = String(value); setModalDirty(value || form.querySelector('#settings-panel-auto-replies')?.dataset.dirty === 'true'); };
   const discard = () => panel.dataset.dirty !== 'true' || confirm(tr('Отменить несохранённые изменения правила?'));
@@ -87,7 +90,7 @@ function setupMailRules(panel) {
     selected = rule; dirty(false); detail.hidden = !rule; editor.hidden = !rule; editor.disabled = !rule?.editable;
     list.hidden = Boolean(rule);
     intro.hidden = Boolean(rule);
-    toolbar.hidden = Boolean(rule?.editable);
+    toolbar.hidden = Boolean(rule?.editable && !rule.owaMarkRead);
     saveButton.dataset.editing = String(Boolean(rule?.editable));
     saveButton.hidden = panel.hidden || !rule?.editable;
     saveButton.disabled = !rule?.editable;
@@ -99,17 +102,22 @@ function setupMailRules(panel) {
       editor.innerHTML = heading + `<p class="form-note">${mailRuleReadOnlyReason(rule.readOnlyReason)}</p>${describeMailRule(rule, folders)}`;
       return;
     }
+    if (rule.owaMarkRead) {
+      editor.innerHTML = heading + `<label class="checkbox"><input type="checkbox" name="ruleMarkRead" ${rule.markRead ? 'checked' : ''}>${tr('Отмечать как прочитанное')}</label>
+        <p class="form-note">${tr('В этом режиме другие изменения правила доступны в браузерном OWA.')}</p>${describeMailRule(rule, folders)}`;
+      return;
+    }
     const captions = { conditions: 'Письмо должно отвечать всем условиям', actions: 'Применяются все выбранные действия', exceptions: 'Достаточно одного исключения' };
     editor.innerHTML = heading + `<div class="rule-basics">${field('ruleName', tr('Название правила'), rule.name)}
       ${rule.id ? field('rulePriority', tr('Приоритет правила'), rule.priority, 'number') : ''}
-      <label class="checkbox"><input type="checkbox" name="ruleEnabled" ${rule.enabled === false ? '' : 'checked'}>${tr('Включено')}</label>
-      </div>${ruleSections.map(([key, label, addLabel, rows]) => `<section class="rule-section" data-rule-section="${key}">
+      ${owa ? '' : `<label class="checkbox"><input type="checkbox" name="ruleEnabled" ${rule.enabled === false ? '' : 'checked'}>${tr('Включено')}</label>`}
+      </div>${sections().map(([key, label, addLabel, rows]) => `<section class="rule-section" data-rule-section="${key}">
         <header><h4>${tr(label)}</h4><p class="form-note">${tr(captions[key])}</p></header>
         <div class="rule-rows">${rows.map(row => ruleRow(row, rule)).join('')}</div>
         <p class="form-note" data-rule-empty>${tr(key === 'conditions' ? 'Условия пока не добавлены' : key === 'actions' ? 'Действия пока не добавлены' : 'Исключений нет')}</p>
         <select data-rule-add aria-label="${tr(addLabel)}"><option value="">+ ${tr(addLabel)}</option>${rows.map(([id, , text]) => `<option value="${id}">${tr(text)}</option>`).join('')}</select>
       </section>`).join('')}
-      <label class="checkbox rules-stop"><input type="checkbox" name="ruleStop" ${rule.stopProcessing ? 'checked' : ''}>${tr('Остановить обработку правил')}</label>
+      <label class="checkbox rules-stop"><input type="checkbox" name="ruleStop" ${rule.stopProcessing || owa ? 'checked' : ''}>${tr('Остановить обработку правил')}</label>
       ${rule.id ? `<div class="rules-actions rules-save-actions"><button type="button" class="secondary danger" data-rule-delete>${tr('Удалить правило')}</button></div>` : ''}`;
     form.elements.ruleName.maxLength = 100;
     editor.querySelectorAll('[data-rule-section]').forEach(updateRuleSection);
@@ -117,7 +125,8 @@ function setupMailRules(panel) {
   const fetchRules = async () => {
     const configuration = demo ? { items: demoRules.map(rule => ({ ...rule, name: rule.name ?? tr('Демо: письма от коллеги') })).sort((a, b) => a.priority - b.priority) } : await api('mailRules');
     if (!current()) return;
-    items = configuration.items; blocked = Boolean(configuration.outlookRuleBlobExists);
+    items = configuration.items; blocked = configuration.readOnly ? 'owa' : configuration.outlookRuleBlobExists ? 'outlook' : '';
+    owa = configuration.owa === true || account?.useEws === false;
   };
   const loadFolders = async () => {
     if (demo) return state.folders;
@@ -132,14 +141,14 @@ function setupMailRules(panel) {
       const [, receivedFolders] = await Promise.all([fetchRules(), loadFolders()]);
       if (!current()) return;
       folders = receivedFolders; edit(null); render(); add.disabled = blocked;
-      status.textContent = blocked ? mailRuleReadOnlyReason('outlook') : demo ? tr('Демо: вымышленные настройки, Exchange не изменяется.') : tr('Текущие настройки загружены из Exchange.');
+      status.textContent = blocked ? mailRuleReadOnlyReason(blocked) : demo ? tr('Демо: вымышленные настройки, Exchange не изменяется.') : tr('Текущие настройки загружены из Exchange.');
     } catch (error) { if (current()) { list.replaceChildren(); status.textContent = ''; errorBox.textContent = errorText(error); } }
     finally { pending = false; if (current()) load.disabled = false; }
   };
   load.onclick = reload;
   const openWeb = panel.querySelector('[data-rules-owa]');
   if (openWeb) openWeb.onclick = () => {
-    if (current()) void api('openLink', { url: new URL('/owa/', account.server).href }).catch(error => { if (current()) errorBox.textContent = errorText(error); });
+    if (current()) void openOwa('rules').catch(error => { if (current()) errorBox.textContent = errorText(error); });
   };
   add.onclick = () => {
     if (!pending && !modalBusy && discard()) {
@@ -168,7 +177,7 @@ function setupMailRules(panel) {
       if (row) status.textContent = '';
       edit(row ? items[Number(row.dataset.ruleIndex)] : null);
       if (cancel) (list.querySelector('button') || add).focus();
-      else if (selected?.editable) form.elements.ruleName.focus();
+      else if (selected?.editable) (form.elements.ruleName || form.elements.ruleMarkRead).focus();
       else detail.querySelector('.rules-back').focus();
       return;
     }
@@ -188,9 +197,10 @@ function setupMailRules(panel) {
     if (pending || modalBusy || !current() || !selected?.editable || editor.disabled) return;
     if (remove && !confirm(`${tr('Удалить правило?')}\n${selected.name}`)) return;
     const fields = form.elements;
-    const changes = { name: fields.ruleName.value.trim(), stopProcessing: fields.ruleStop.checked, enabled: fields.ruleEnabled.checked,
+    if (selected.owaMarkRead) return saveRule(false, { markRead: fields.ruleMarkRead.checked }, []);
+    const changes = { name: fields.ruleName.value.trim(), stopProcessing: fields.ruleStop.checked, enabled: fields.ruleEnabled?.checked ?? true,
       ...(selected.id ? { priority: fields.rulePriority.valueAsNumber } : {}) };
-    for (const [, , , rows] of ruleSections) for (const [key, name, , type] of rows) {
+    for (const [, , , rows] of sections()) for (const [key, name, , type] of rows) {
       const visible = !editor.querySelector(`[data-rule-row="${key}"]`).hidden;
       changes[key] = type === 'flag' ? visible : visible ? fields[name].value.trim() : '';
     }
@@ -199,10 +209,10 @@ function setupMailRules(panel) {
     const addresses = changes.sender.split(/[,;\n]/).map(value => value.trim()).filter(Boolean);
     changes.sender = addresses.join(', ');
     const invalidPhrases = ['subject', 'body', 'exceptSubject', 'exceptBody'].some(key => {
-      const lines = changes[key].split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      const lines = (changes[key] || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
       return lines.length > 20 || lines.some(line => line.length > 200);
     });
-    const missingValue = ruleSections.some(([, , , rows]) => rows.some(([key, , , type]) =>
+    const missingValue = sections().some(([, , , rows]) => rows.some(([key, , , type]) =>
       type !== 'flag' && !editor.querySelector(`[data-rule-row="${key}"]`).hidden && !changes[key] && (key !== 'sender' || !internalCount)));
     if (!remove && (!changes.name || changes.name.length > 100 || missingValue || addresses.length + internalCount > 20 ||
       addresses.some(value => !/^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(value)) || invalidPhrases ||
@@ -212,6 +222,9 @@ function setupMailRules(panel) {
       errorBox.textContent = missingValue ? tr('Заполните добавленные строки или уберите их из правила.') : tr('Укажите название, хотя бы одно условие и действие правила.');
       errorBox.scrollIntoView({ block: 'nearest' }); return;
     }
+    saveRule(remove, changes, removed);
+  }
+  function saveRule(remove, changes, removed) {
     const snapshot = selected;
     pending = true;
     void submitForm(form, async () => {

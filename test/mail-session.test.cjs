@@ -26,9 +26,9 @@ test('memory and entry limits evict old mail, failures never cache, stale reads 
   await assert.rejects(cache.get('failed', async () => { throw new Error('HTTP 429'); }), /429/);
   assert.equal(cache.pending.size, 0); assert.equal(cache.entries.size, 0);
 });
-function client(handler) {
+function client(handler, useEws) {
   const calls = [];
-  const c = new OWAClient({ server:'https://mail.example.com', username:'CORP\\account', password:'fake' }, async (url, options) => {
+  const c = new OWAClient({ server:'https://mail.example.com', username:'CORP\\account', password:'fake', useEws }, async (url, options) => {
     calls.push({url,options}); return handler(url, options);
   }, async () => 'canary'); c.canary = 'canary';
   return { c, calls };
@@ -96,4 +96,23 @@ test('opening the same inline image again and marking mail read do not redownloa
   await c.change({ref,field:'IsRead',value:true}); await c.contentImages({kind:'message',ref:{...ref,changeKey:'new-key'}});
   assert.equal(downloads,1); assert.match(first.images['cid:logo'],/^data:image\/png;base64,/);
   c.mailCache.clear(); await c.contentImages({kind:'message',ref}); assert.equal(downloads,2);
+});
+test('OWA-only mail renders an attached PNG referenced by CID using the existing download path', async () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=', 'base64');
+  const { c, calls } = client((url, options) => {
+    if (options.binary) {
+      assert.equal(new URL(url).pathname, '/owa/service.svc/s/GetFileAttachment');
+      assert.equal(new URL(url).searchParams.get('id'), 'image/+');
+      return { status: 200, buffer: png };
+    }
+    assert.equal(options.headers.Action, 'GetItem');
+    return json({ Items: [{ ItemId: { Id: 'mail', ChangeKey: 'key' }, Subject: 'Image', Body: { BodyType: 'HTML', Value: '<img src="cid:logo">' },
+      Attachments: [{ AttachmentId: { Id: 'image/+' }, ContentId: 'logo', Size: png.length, ContentType: 'application/octet-stream' }] }] });
+  }, false);
+  const ref = { id: 'mail', changeKey: 'key' };
+  const first = await c.contentImages({ kind: 'message', ref });
+  assert.match(first.images['cid:logo'] || first.errors['cid:logo'], /^data:image\/png;base64,/);
+  assert.equal(first.errors['cid:logo'], undefined);
+  await c.contentImages({ kind: 'message', ref });
+  assert.equal(calls.filter(({ options }) => options.binary).length, 1);
 });

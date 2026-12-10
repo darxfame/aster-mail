@@ -1,0 +1,15 @@
+PackageIdentifier: darxfame.AsterMail
+PackageVersion: "<VERSION>"
+PackageLocale: en-US
+Publisher: Aster Mail contributors
+PackageName: Aster Mail
+PackageUrl: https://github.com/darxfame/aster-mail
+License: MIT
+ShortDescription: Desktop client for Exchange OWA
+InstallerType: nullsoft
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/darxfame/aster-mail/releases/download/v<VERSION>/Aster-Mail-<VERSION>-windows-x64.exe
+    InstallerSha256: "<VERIFIED WINDOWS SHA256>"
+ManifestType: singleton
+ManifestVersion: 1.6.0

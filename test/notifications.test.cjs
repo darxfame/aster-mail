@@ -122,6 +122,8 @@ test('inbox synchronizes with notifications disabled and rejects a snapshot over
 test('notification content is visible by default and explicit privacy choices survive normalization', () => {
   assert.equal(preferences().preview, true);
   assert.equal(preferences().mailTextPreview, true);
+  assert.equal(preferences().blockExternalImages, false);
+  assert.equal(preferences({ blockExternalImages: true }).blockExternalImages, true);
   assert.equal(preferences({ mailTextPreview: false }).mailTextPreview, false);
   assert.equal(preferences({ preview: false }).preview, false);
   assert.equal(preferences({ preview: true }).preview, true);

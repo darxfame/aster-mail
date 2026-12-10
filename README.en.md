@@ -17,7 +17,8 @@ without an Aster cloud or application telemetry.
 ## Features
 
 - **Mail:** folders, search, filters, right-click actions, rich text, attachments,
-  server drafts and detached editors.
+  server drafts and detached editors. Encrypted local recovery restores unfinished
+  messages after a crash.
   Emptying Trash removes messages and subfolders through EWS. Recovery depends on Exchange settings.
 - **Colleagues:** manually group pinned colleagues into teams in the account's encrypted local profile.
 - **Calendar:** invitations, day/week/quarter views, colleague availability and common slots.
@@ -52,6 +53,7 @@ show an installation warning. Quit Aster Mail before a manual update.
 One account is supported. There is no offline database, shared-mailbox or
 PGP/S/MIME support yet. Compatibility depends on your Exchange configuration;
 working OWA access does not guarantee every feature.
+Connections use OWA by default. This mode supports sending and saving ordinary mail without attachments or inline images. On compatible servers, you can create rules based on sender and subject and change the mark-as-read action of existing rules. For other rule changes, sending attachments, editing automatic replies, and calendar actions that require EWS, use Outlook on the web or enable EWS in the connection dialog.
 [Detailed limitations (Russian)](docs/USER-GUIDE.md#ограничения).
 
 ## Connect an AI agent through MCP

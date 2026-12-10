@@ -15,6 +15,11 @@
     if (protocol !== 'custom' && url.protocol !== `${protocol}:`) throw new Error(tr('Протокол в адресе не совпадает с выбранным'));
     return { server: normalize(url.href), allowHttp: false };
   }
-  const api = { normalize, address };
+  const sections = { mail: '/mail', calendar: '/calendar', contacts: '/people', rules: '/options/inboxrules', autoReplies: '/options/automaticreplies' };
+  function owaUrl(server, section) {
+    if (!Object.hasOwn(sections, section)) throw new Error(tr('Раздел OWA недоступен.'));
+    return new URL(`/owa/#path=${sections[section]}`, normalize(server)).href;
+  }
+  const api = { normalize, address, owaUrl };
   if (typeof module !== 'undefined') module.exports = api; else root.asterServer = api;
 })(typeof window === 'undefined' ? {} : window);

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { OWAClient } = require('../desktop/owa.cjs');
 const { createTools, tools } = require('../desktop/mcp-tools.cjs');
 const { McpFiles, limit } = require('../desktop/mcp-files.cjs');
+const { McpAccess, normalize } = require('../desktop/mcp-access.cjs');
 const sessionId = 'fictional-mail-session';
 const success = '<Envelope><ResponseCode>NoError</ResponseCode></Envelope>';
 function fixture() {
@@ -29,16 +30,18 @@ function fixture() {
   client.identity = async () => ({ email: 'self@example.test', emails: ['self@example.test'] });
   client.folders = async () => [{ id: 'inbox-id', wellKnown: 'inbox' }, { id: 'sent-id', wellKnown: 'sentitems' }];
   const host = { sanitize: async html => html, invoke: async (operation, input) => { invokes.push({ operation, input }); return true; }, local: async () => true, settings: async () => ({ theme: 'light' }), action: async input => ({ action: input.action }), panel: async panel => ({ opened: panel }) };
-  const call = createTools({ current: () => state.live ? client : null, host, confirm: async input => { approvals.push(input); state.afterApproval?.(); return state.allowed; }, writing: delta => writes.push(delta) });
-  return { call, client, state, requests, approvals, writes, host, invokes };
+  const access = new McpAccess({ initial: { mailWrite: 'confirm', send: 'allow', client: 'allow', calendarWrite: 'allow', rules: 'allow' } });
+  const call = createTools({ current: () => state.live ? client : null, host, access, confirm: async input => { approvals.push(input); state.afterApproval?.(); return state.allowed; }, writing: delta => writes.push(delta) });
+  return { call, client, access, state, requests, approvals, writes, host, invokes };
 }
 test('opening MCP attachments needs confirmation and a live account while preview and save keep their own behavior', async () => {
   const f = fixture(), operations = [];
+  f.access.modes = normalize({ ...f.access.modes, mailWrite: 'allow' });
   f.host.attachment = async action => { operations.push(action); return true; };
   const { handle } = await f.call('upload_attachment', { sessionId, name: 'report.txt', type: 'text/plain', content: 'dGVzdA==', offset: 0, final: true });
   const action = action => f.call('attachment_action', { sessionId, handle, action });
   f.state.allowed = false;
-  await assert.rejects(action('open'), /cancelled/);
+  await assert.rejects(action('open'), { code: 'cancelled' });
   assert.equal(f.approvals[0].prompt.detail, 'report.txt');
   assert.deepEqual(operations, []);
   await action('preview');
@@ -62,6 +65,7 @@ test('mail sending skips native confirmation, preserves Cc/Bcc and uses fresh re
 });
 test('uploaded attachments stay in memory and sends use the last RootItemChangeKey', async () => {
   const f = fixture();
+  f.access.modes = normalize({ ...f.access.modes, mailWrite: 'allow' });
   const upload = await f.call('upload_attachment', { sessionId, name: 'report.txt', type: 'text/plain', content: 'aGVsbG8=', offset: 0, final: true });
   await f.call('send_mail', { sessionId, to: ['anna@example.test'], body: 'Report', attachments: [{ handle: upload.handle }], signature: 'none' });
   assert.deepEqual(f.requests.map(request => request.action), ['CreateItem', 'CreateAttachment', 'SendItem']);
@@ -92,7 +96,7 @@ test('failed sends are not repeated, invalid addresses fail before writes, other
   await assert.rejects(f.call('send_mail', { sessionId, body: 'Hello', to: ['anna@example.test'] }), /uncertain/);
   assert.equal(f.requests.length, 1); assert.deepEqual(f.writes, [1, -1]);
   f.state.allowed = false;
-  await assert.rejects(f.call('folder_action', { sessionId, action: 'read', folder: 'inbox' }), /cancelled/);
+  await assert.rejects(f.call('folder_action', { sessionId, action: 'read', folder: 'inbox' }), { code: 'cancelled' });
   assert.equal(f.requests.length, 1);
 });
 test('account retirement during mail preparation prevents a send and unsupported settings fail before approval', async () => {

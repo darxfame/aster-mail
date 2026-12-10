@@ -7,6 +7,9 @@ function cleanRichAutoReply(html) {
   return DOMPurify.sanitize(html, { ALLOWED_TAGS: autoReplyTags, ALLOWED_ATTR: [], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false });
 }
 function autoRepliesMarkup() {
+  if (!state.demo && state.account?.useEws === false) return `<h3 class="settings-section-title">${tr('Автоответы об отсутствии')}</h3>
+    <p class="form-note">${tr('В режиме без EWS настройте автоответы в браузерном OWA.')}</p>
+    <button type="button" class="secondary" data-action="open-owa" data-owa-section="autoReplies">${tr('Открыть автоответы в OWA')}</button>`;
   return `<h3 class="settings-section-title">${tr('Автоответы об отсутствии')}</h3>
     <p class="form-note">${tr('Автоответы отправляет Exchange, даже когда Aster закрыт. Они сохраняются отдельно от остальных настроек.')}</p>
     <button type="button" class="secondary" id="auto-replies-load">${tr('Загрузить из Exchange')}</button>
@@ -62,6 +65,7 @@ function autoReplyText(value) {
 function setupAutoReplies(panel) {
   const form = panel.closest('form'), account = state.account, demo = state.demo, zone = timeZone;
   const fields = panel.querySelector('fieldset'), status = panel.querySelector('[role="status"]'), errorBox = panel.querySelector('[role="alert"]');
+  if (!fields) return;
   const reload = panel.querySelector('#auto-replies-load'), save = form.querySelector('#auto-replies-save');
   let snapshot, initialInternal, initialExternal, sequence = 0;
   const editors = [...panel.querySelectorAll('[data-oof-reply]')].map(wrapper => {

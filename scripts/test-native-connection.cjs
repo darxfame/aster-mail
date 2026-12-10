@@ -16,16 +16,71 @@ app.whenReady().then(async () => {
   let server;
   try {
     let posts = 0;
+    let attachmentReads = 0;
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=', 'base64');
+    const inboxRules = [{ Identity: { RawIdentity: 'rule1', DisplayName: 'rule1' }, Name: 'Synthetic rule', Priority: 0, Enabled: true, MarkAsRead: false }];
     server = http.createServer((request, response) => {
       let text;
+      let status = 200;
+      const requestURL = new URL(request.url, 'http://127.0.0.1');
+      if (requestURL.pathname === '/owa/service.svc/s/GetFileAttachment') {
+        attachmentReads++;
+        assert.equal(requestURL.searchParams.get('id'), 'picture+/');
+        assert.equal(requestURL.searchParams.get('X-OWA-CANARY'), 'fictional-token');
+        response.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': png.length });
+        response.end(png);
+        return;
+      }
       if (request.url === '/owa/auth.owa') {
         posts++;
         assert.equal(request.method, 'POST');
         text = '"canary":"fictional-token"';
       } else if (request.url === '/owa/') text = '<form action="/owa/auth.owa"></form>';
-      else text = JSON.stringify({ Body: { ResponseCode: 'NoError' } });
+      else if (request.url === '/EWS/Exchange.asmx') {
+        assert.equal(request.method, 'POST');
+        const action = request.headers.soapaction;
+        if (action.endsWith('/GetInboxRules"')) {
+          status = 404;
+          response.setHeader('content-type', 'text/html; private=fictional-header');
+          text = '<html>fictional-private-rule</html>';
+        } else {
+          assert.ok(action.endsWith('/GetUserConfiguration"'));
+          response.setHeader('content-type', 'text/xml');
+          text = '<Envelope><ResponseCode>ErrorFictionalPrivateCode</ResponseCode></Envelope>';
+        }
+      } else {
+        const action = request.headers.action;
+        if (action === 'GetInboxRule') {
+          const payload = JSON.parse(decodeURIComponent(request.headers['x-owa-urlpostdata']));
+          assert.deepEqual(Object.keys(payload), ['__type', 'Header']);
+          assert.equal(payload.__type, 'GetInboxRuleRequest:#Exchange');
+          assert.equal(payload.Header.RequestServerVersion, 'Exchange2013');
+          assert.equal(payload.Header.TimeZoneContext.TimeZoneDefinition.Id, 'UTC');
+          text = JSON.stringify({ Output: inboxRules });
+        } else if (['NewInboxRule', 'SetInboxRule'].includes(action)) {
+          const payload = JSON.parse(decodeURIComponent(request.headers['x-owa-urlpostdata']));
+          assert.equal(payload.__type, `${action}Request:#Exchange`);
+          assert.equal(payload.AlwaysDeleteOutlookRulesBlob, false);
+          assert.equal(payload.Force, false);
+          if (action === 'NewInboxRule') {
+            assert.equal(payload.InboxRule.From[0].SmtpAddress, 'sender@example.test');
+            inboxRules.push({ Identity: { RawIdentity: 'rule2', DisplayName: 'rule2' }, Name: payload.InboxRule.Name, Priority: 1, Enabled: true });
+          } else {
+            assert.deepEqual(payload.InboxRule, { __type: 'InboxRule:#Exchange', Identity: { RawIdentity: 'rule1', DisplayName: 'rule1' }, MarkAsRead: true });
+            inboxRules[0].MarkAsRead = true;
+          }
+          text = JSON.stringify({ WasSuccessful: true });
+        } else if (action === 'GetMailboxMessageConfiguration') {
+          assert.equal(request.headers['x-owa-urlpostdata'], '%7B%7D');
+          text = JSON.stringify({ SignatureText: 'Synthetic signature', AutoAddSignature: true });
+        } else if (action === 'GetItem') {
+          text = JSON.stringify({ Body: { Items: [{ ItemId: { Id: 'mail', ChangeKey: 'key' }, Subject: 'Fictional picture',
+            Body: { BodyType: 'HTML', Value: '<img src="cid:picture"><img src="/owa/service.svc/s/GetFileAttachment?id=picture%2B%2F&amp;X-OWA-CANARY=stale">' },
+            Attachments: [{ AttachmentId: { Id: 'picture+/' }, ContentId: 'picture', Size: png.length, ContentType: 'application/octet-stream' }] }] } });
+        } else text = JSON.stringify({ Body: { ResponseCode: 'NoError' } });
+      }
       const body = zlib.gzipSync(text);
-      response.writeHead(200, { 'content-encoding': 'gzip', 'content-length': body.length });
+      response.writeHead(status, { 'content-encoding': 'gzip', 'content-length': body.length });
       response.end(body);
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -51,6 +106,42 @@ app.whenReady().then(async () => {
     assert.equal(order.filter(event => event === 'response').length, 3);
     console.log('PASS: native Electron form login, gzip response and first authenticated read');
     console.log(`Request lifecycle: ${order.join(' → ')}`);
+    const { diagnose } = require('./owa-diagnostics/probe.cjs');
+    const report = await diagnose({ server: origin, username: 'fictional', password: 'fictional' }, transport, async () => null);
+    assert.deepEqual(report, { schema: 1, checks: [
+      { operation: 'OWA login', result: 'ok', requests: [{ method: 'GET', http: 200, type: 'unspecified' }, { method: 'POST', http: 200, type: 'unspecified' }] },
+      { operation: 'OWA GetFolder', result: 'ok', requests: [{ method: 'POST', http: 200, type: 'unspecified' }] },
+      { operation: 'EWS GetInboxRules', result: 'failed', requests: [{ method: 'POST', http: 404, type: 'html' }] },
+      { operation: 'EWS GetUserConfiguration', result: 'failed', requests: [{ method: 'POST', http: 200, type: 'xml' }] },
+    ] });
+    assert.equal(posts, 2);
+    const disconnected = await diagnose({ server: origin, username: 'fictional', password: 'fictional' }, async () => {
+      throw Object.assign(new Error('private data'), { code: 'ERR_CONNECTION_RESET' });
+    }, async () => null);
+    assert.deepEqual(disconnected.checks[0], {
+      operation: 'OWA login', result: 'failed', requests: [{ method: 'GET' }], code: 'ERR_CONNECTION_RESET',
+    });
+    assert.ok(disconnected.checks.slice(1).every(check => check.result === 'skipped' && !check.requests.length));
+    console.log('PASS: native OWA/EWS diagnostics with a 404 and no raw data in the report');
+    const owa = new OWAClient({ server: origin, username: 'fictional', password: 'fictional', useEws: false }, transport, async () => null);
+    await owa.authenticate();
+    const rules = await owa.mailRules();
+    assert.equal(rules.owa, true);
+    assert.equal(rules.items[0].name, 'Synthetic rule');
+    assert.equal(rules.items[0].owaMarkRead, true);
+    const rule = rules.items[0];
+    await owa.createMailRule({ name: 'New fictional rule', sender: 'sender@example.test', markRead: true });
+    await owa.changeMailRule({ action: 'update', id: rule.id, revision: rule.revision, changes: { markRead: true } });
+    await assert.rejects(owa.changeMailRule({ action: 'update', id: rule.id, revision: rule.revision, changes: { markRead: false } }), /Правило изменилось/);
+    assert.equal((await owa.signature()).text, 'Synthetic signature');
+    assert.equal(await owa.send({ to: 'recipient@example.test', subject: 'Fictional', body: 'Test' }), true);
+    const images = await owa.contentImages({ kind: 'message', ref: { id: 'mail', changeKey: 'key' } });
+    assert.equal(attachmentReads, 1);
+    assert.equal(Object.keys(images.images).length, 2);
+    assert.ok(Object.values(images.images).every(image => image === `data:image/png;base64,${png.toString('base64')}`));
+    await assert.rejects(owa.ews('GetInboxRules', ''), /EWS/);
+    assert.equal(posts, 3);
+    console.log('PASS: native OWA-only mail, rules and signature');
     await accountSession.closeAllConnections();
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }

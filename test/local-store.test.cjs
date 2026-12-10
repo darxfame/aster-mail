@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { LocalStore } = require('../desktop/local-store.cjs');
+const { DraftRecovery } = require('../desktop/draft-recovery.cjs');
 
 // Use authenticated encryption to exercise the store without touching the system keychain.
 function encryption() {
@@ -29,6 +30,65 @@ async function setup(t, provider = encryption()) {
   return { directory, store: new LocalStore(directory, provider), provider };
 }
 const guard = () => {};
+function recoverySnapshot(id) {
+  return { mode: 'new', data: { recoveryId: id }, fields: { subject: 'Fictional subject', bcc: 'private@example.test' },
+    body: { bodyHtml: '<p>Private draft body</p>' }, files: [{ name: 'large.txt', content: Buffer.alloc(1024 * 1024, 97).toString('base64') }],
+    inlineImages: [{ name: 'pixel.png', content: 'fictional-pixel' }], detached: true };
+}
+test('draft recovery wraps only a small key envelope, restores large snapshots and clears them on logout', async t => {
+  const { directory, provider } = await setup(t);
+  const wrapped = { ...provider, encryptString(value) {
+    assert.ok(Buffer.byteLength(value) < 4096, 'The platform key provider must only encrypt the small envelope');
+    return provider.encryptString(value);
+  } };
+  const id = crypto.randomUUID(), snapshot = recoverySnapshot(id);
+  const first = new LocalStore(directory, wrapped);
+  await first.load('https://mail.example.test|alice');
+  await new DraftRecovery(first).save(id, snapshot, guard);
+  const file = (await fs.readdir(directory)).find(name => name.endsWith('.enc'));
+  const bytes = await fs.readFile(path.join(directory, file));
+  assert.doesNotMatch(bytes.toString(), /Fictional subject|Private draft body|private@example.test|pixel\.png|large\.txt|alice/);
+  if (process.platform !== 'win32') assert.equal((await fs.stat(path.join(directory, file))).mode & 0o777, 0o600);
+  const restored = new LocalStore(directory, wrapped);
+  await restored.load('https://mail.example.test|alice');
+  const recovery = new DraftRecovery(restored);
+  assert.equal((await recovery.list(guard))[0].id, id);
+  assert.deepEqual(await recovery.read(id, guard), snapshot);
+  await restored.clear();
+  assert.deepEqual(await fs.readdir(directory), []);
+});
+test('draft recovery rejects retired writes and tampered copies, and never opens data from another account', async t => {
+  const { directory, store } = await setup(t);
+  const recovery = new DraftRecovery(store);
+  await store.load('alice');
+  const id = crypto.randomUUID();
+  await recovery.save(id, recoverySnapshot(id), guard);
+  const file = path.join(directory, (await fs.readdir(directory)).find(name => name.endsWith('.enc')));
+  const original = await fs.readFile(file), changed = Buffer.from(original);
+  changed[changed.length - 1] ^= 1;
+  await fs.writeFile(file, changed);
+  await assert.rejects(recovery.read(id, guard));
+  await fs.writeFile(file, original);
+  const pending = recovery.save(id, recoverySnapshot(id), () => { throw new Error('Retired'); });
+  await assert.rejects(pending, /Retired/);
+  assert.deepEqual(await fs.readFile(file), original);
+  await store.load('bob');
+  await assert.rejects(recovery.read(id, guard), /прочитать/i);
+  assert.deepEqual(await recovery.list(guard), []);
+  await assert.rejects(fs.stat(file), { code: 'ENOENT' });
+});
+test('draft recovery keeps existing snapshots when the six-copy quota is reached', async t => {
+  const { store } = await setup(t);
+  const recovery = new DraftRecovery(store);
+  const ids = Array.from({ length: 7 }, () => crypto.randomUUID());
+  const small = id => ({ ...recoverySnapshot(id), files: [], inlineImages: [] });
+  await store.load('alice');
+  for (const id of ids.slice(0, 6)) await recovery.save(id, small(id), guard);
+  await assert.rejects(recovery.save(ids[6], small(ids[6]), guard), /шести/);
+  await recovery.save(ids[0], { ...small(ids[0]), body: { bodyHtml: 'New text' } }, guard);
+  assert.equal((await recovery.read(ids[0], guard)).body.bodyHtml, 'New text');
+  assert.equal((await recovery.list(guard)).length, 6);
+});
 test('encrypted login hints survive restart without a password and clear on logout', async t => {
   const { store, directory, provider } = await setup(t);
   assert.equal(await store.loadLoginHint(), null);

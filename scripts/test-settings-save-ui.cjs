@@ -41,5 +41,36 @@ app.whenReady().then(async () => {
     assert.equal(await js('settingsCalls.filter(operation=>operation==="signature").length'),1);
     assert.equal(await js('syncSignature'), true);
     console.log('PASS: debug saves offline, no signature/list reload, reader preserved, explicit signature read failure preserves preference and permits saving.');
+
+    await js('connectModal()');
+    assert.equal(await js('document.querySelector("#connect-form").elements.useEws.checked'), false);
+    await js('state.account.useEws = true; connectModal()');
+    assert.equal(await js('document.querySelector("#connect-form").elements.useEws.checked'), true);
+    await js('document.querySelector("#modal").close(); state.account.useEws = false; state.signature = "Local test signature"; compose()');
+    assert.equal(await js('document.querySelector("#modal").open && Boolean(document.querySelector("#compose-form"))'), true);
+    assert.match(await js('composeData.editor.read().body'), /Local test signature/);
+    assert.equal(await js('syncSignature'), true);
+    assert.match(await js('document.querySelector("#toast").textContent'), /Подпись из OWA не загрузилась/);
+    console.log('PASS: OWA is default, EWS is explicit, and a failed OWA signature leaves the composer usable.');
+
+    await js(`document.querySelector('#modal').close(); window.webCalls=[]; const originalApi=api;
+      api=async (operation,data)=>{
+        if(operation==='openLink'){webCalls.push(data.url);return true;}
+        if(operation==='saveNotifications')window.savedImageSetting=data.blockExternalImages;
+        return originalApi(operation,data);
+      };settingsModal()`);
+    assert.equal(await js('document.querySelector("[name=blockExternalImages]").checked'), false);
+    await js(`document.querySelector('#settings-tab-auto-replies').click();
+      document.querySelector('[data-owa-section=autoReplies]').click()`);
+    assert.deepEqual(await js('webCalls'), ['https://mail.example.test/owa/#path=/options/automaticreplies']);
+    assert.equal(await js('document.querySelector("#auto-replies-save").hidden'), true);
+    assert.equal(await js('settingsCalls.includes("autoReplies")'), false);
+    await js(`document.querySelector('#settings-tab-notifications').click();
+      document.querySelector('[name=blockExternalImages]').click(); document.querySelector('#settings-form').requestSubmit()`);
+    await waitFor('!modalBusy && !document.querySelector("#modal").open');
+    assert.equal(await js('savedImageSetting'), true);
+    await js('settingsModal()');
+    assert.equal(await js('document.querySelector("[name=blockExternalImages]").checked'), true);
+    console.log('PASS: external images default to allowed; the opt-out is submitted and restored.');
   } finally { window?.destroy(); await fs.rm(profile,{recursive:true,force:true,maxRetries:3}); }
 }).then(()=>app.exit(0),error=>{console.error(error);app.exit(1);});

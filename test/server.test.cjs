@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { address, normalize } = require('../src/server.js');
+const { address, normalize, owaUrl } = require('../src/server.js');
 const { OWAClient } = require('../desktop/owa.cjs');
 test('HTTPS default adds scheme; custom URL preserves explicit port', () => {
   assert.deepEqual(address('https', 'mail.example.com/owa/'), { server: 'https://mail.example.com', allowHttp: false });
@@ -26,4 +26,13 @@ test('HTTPS forms cannot downgrade or cross origin', () => {
   assert.equal(loginForm('<form action="/owa/auth.owa"></form>', 'https://mail.example.com').url, 'https://mail.example.com/owa/auth.owa');
   assert.throws(() => loginForm('<form action="https://mail.example.com/owa/auth.owa"></form>', 'http://mail.example.com'));
   assert.throws(() => loginForm('<form action="http://mail.example.com/owa/auth.owa"></form>', 'https://mail.example.com'));
+});
+test('OWA shortcuts only use fixed sections on the configured HTTPS server', () => {
+  const server = 'https://mail.example.test:8443/owa';
+  assert.equal(owaUrl(server, 'rules'), 'https://mail.example.test:8443/owa/#path=/options/inboxrules');
+  assert.equal(owaUrl(server, 'autoReplies'), 'https://mail.example.test:8443/owa/#path=/options/automaticreplies');
+  assert.equal(owaUrl(server, 'calendar'), 'https://mail.example.test:8443/owa/#path=/calendar');
+  assert.equal(owaUrl(server, 'contacts'), 'https://mail.example.test:8443/owa/#path=/people');
+  assert.throws(() => owaUrl(server, 'constructor'));
+  assert.throws(() => owaUrl('http://mail.example.test', 'rules'));
 });

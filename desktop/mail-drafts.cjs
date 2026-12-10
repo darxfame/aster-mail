@@ -62,6 +62,7 @@ async function run(client, data) {
     if (values.length) set(`message:${name}`, `<t:${name}>${values.map(email => `<t:Mailbox><t:EmailAddress>${P.escapeXML(email)}</t:EmailAddress></t:Mailbox>`).join('')}</t:${name}>`);
     else fields.push(`<t:DeleteItemField><t:FieldURI FieldURI="message:${name}"/></t:DeleteItemField>`);
   }
+  let sendAttempted = false;
   try {
     const updated = await client.ews('UpdateItem', P.soap(`<m:UpdateItem ConflictResolution="NeverOverwrite" MessageDisposition="SaveOnly"><m:ItemChanges><t:ItemChange>${item(current.ref)}<t:Updates>${fields.join('')}</t:Updates></t:ItemChange></m:ItemChanges></m:UpdateItem>`));
     const latest = P.walk(updated, value => value.ItemId?.['@_Id'] === current.id)[0]?.ItemId;
@@ -74,11 +75,17 @@ async function run(client, data) {
       ref = { id: ref.id, changeKey: root['@_RootItemChangeKey'] };
     }
     if (data.action === 'send') {
-      await client.ews('SendItem', P.soap(`<m:SendItem SaveItemToFolder="true"><m:ItemIds>${item(ref)}</m:ItemIds><m:SavedItemFolderId><t:DistinguishedFolderId Id="sentitems"/></m:SavedItemFolderId></m:SendItem>`));
+      const request = P.soap(`<m:SendItem SaveItemToFolder="true"><m:ItemIds>${item(ref)}</m:ItemIds><m:SavedItemFolderId><t:DistinguishedFolderId Id="sentitems"/></m:SavedItemFolderId></m:SendItem>`);
+      sendAttempted = true;
+      await client.ews('SendItem', request);
       return true;
     }
     return ref;
-  } catch (error) { throw new Error(`${error.message}${tr("\nРезультат операции может быть неизвестен. Проверьте «Черновики» и «Отправленные» в OWA перед повтором. Операция не повторялась.")}`); }
+  } catch (error) {
+    const message = `${error.message}${tr("\nРезультат операции может быть неизвестен. Проверьте «Черновики» и «Отправленные» в OWA перед повтором. Операция не повторялась.")}`;
+    if (sendAttempted) throw require('./send-outcome.cjs').uncertainSend(error, message, { draftId: current.id, internetMessageId: current.internetMessageId });
+    throw new Error(message);
+  }
 }
 
 module.exports = { run };

@@ -1,6 +1,6 @@
 {
   "name": "aster-mail",
-  "version": "0.2.66",
+  "version": "0.2.67",
   "private": true,
   "description": "A calm desktop home for Exchange mail, calendar and people",
   "author": "Aster Mail contributors",
@@ -33,6 +33,7 @@
     "test:return-later": "electron scripts/test-mail-return-later-ui.cjs",
     "test:compose-recipients": "electron scripts/test-compose-recipients-ui.cjs",
     "test:compose-paste": "node scripts/run-electron-fixture.cjs test-compose-paste-ui.cjs",
+    "test:compose-recovery": "node scripts/run-electron-fixture.cjs test-compose-recovery-ui.cjs",
     "test:search": "electron scripts/test-mail-search-ui.cjs",
     "test:mail-to-meeting": "electron scripts/test-mail-to-meeting-ui.cjs",
     "test:meeting-attachments": "electron scripts/test-meeting-attachments-ui.cjs",
@@ -43,6 +44,7 @@
     "test:widget": "electron scripts/test-widget-ui.cjs",
     "test:presentation": "electron scripts/test-presentation-ui.cjs",
     "test:signature-contrast": "electron scripts/test-signature-contrast-ui.cjs",
+    "test:contrast": "electron scripts/test-contrast-ui.cjs",
     "test:mac-updates": "node scripts/test-native-mac-updates.cjs",
     "build:keychain-helper": "node scripts/build-keychain-helper.cjs",
     "test:keychain": "node scripts/test-native-keychain.cjs",
@@ -63,7 +65,7 @@
     "fast-xml-parser": "^5.3.0"
   },
   "devDependencies": {
-    "electron": "^45.1.0",
+    "electron": "^45.6.1",
     "electron-builder": "^26.0.0"
   },
   "build": {

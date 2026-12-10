@@ -1,7 +1,7 @@
 const i18n = require('../src/i18n.js');
 const tr = i18n.text;
 const errorMessage = require('../src/errors.js').message;
-const { app, autoUpdater, BrowserWindow, ipcMain, MessageChannelMain, net, session, safeStorage, shell, dialog, Menu, Notification, Tray, nativeImage, screen, powerMonitor, clipboard } = require('electron');
+const { app, autoUpdater, BrowserWindow, ipcMain, MessageChannelMain, net, session, safeStorage, shell, dialog, Menu, Notification, Tray, nativeImage, screen, powerMonitor, clipboard, globalShortcut } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const crypto = require('node:crypto');
@@ -20,14 +20,17 @@ let updates, macUpdates, windowsUpdates, localEncryption, activeServerWrites = 0
 const { OWAClient } = require('./owa.cjs');
 const { createTransport } = require('./transport.cjs');
 const { LocalStore } = require('./local-store.cjs');
+const { DraftRecovery } = require('./draft-recovery.cjs');
 const { ThemeStore } = require('./theme-store.cjs');
 const { tintIcon } = require('./appearance-icon.cjs');
 const iconPath = path.join(__dirname, '../assets/icon.png');
 const { WaitingReplies } = require('./waiting-replies.cjs');
 const { MailReminders, subjects: reminderSubjects } = require('./mail-reminders.cjs');
 const { fetchContentImage, fetchImageResponse } = require('./content-images.cjs');
-let localStore, connection, accountEpoch = 0, connectAttempt = 0;
+let localStore, draftRecovery, connection, accountEpoch = 0, connectAttempt = 0;
 let mcpBridge, mcpEnabled = false, mcpChanging = false;
+const mcpPermissions = require('./mcp-access.cjs');
+const mcpAccess = new mcpPermissions.McpAccess();
 let dispatchClientOperation;
 function mcpHost() {
   const allowed = new Set(['notificationSettings', 'updateState', 'saveNotifications', 'setInterfaceScale', 'togglePresentation', 'testNotification', 'dismissMailAlert', 'clearMailCache', 'checkUpdates', 'downloadUpdate', 'pauseUpdateDownload', 'cancelUpdateDownload', 'cancelUpdateInstall', 'openUpdateInstaller', 'saveUpdatePreferences', 'openLink', 'disconnect', 'resetLocalData', 'joinEvent', 'contactHistory', 'autoReplies', 'saveAutoReplies', 'quickReplies', 'saveQuickReplies', 'mailReminders', 'mailReminderSubjects', 'setMailReminder', 'removeMailReminder', 'waitingReplies', 'refreshWaitingReplies', 'waitForReply', 'removeWaitingReply', 'saveMeetingReminders', 'moduleCatalog', 'moduleConfigure', 'moduleRemove', 'moduleInvoke']);
@@ -178,22 +181,69 @@ function mcpAgentInstructions(format = 'json') {
   ].join('\n');
 }
 async function loadMcpEnabled() {
-  try { return JSON.parse(await fs.readFile(path.join(app.getPath('userData'), 'mcp-preferences.json'), 'utf8')).enabled === true; }
+  try {
+    const saved = JSON.parse(await fs.readFile(path.join(app.getPath('userData'), 'mcp-preferences.json'), 'utf8'));
+    mcpAccess.modes = mcpPermissions.normalize(saved.modes);
+    return saved.enabled === true;
+  }
   catch (error) {
     if (error.code !== 'ENOENT') await dialog.showMessageBox({ type: 'error', message: tr('Не удалось прочитать настройку MCP'), buttons: [tr('Закрыть')] });
     return false;
   }
 }
-async function saveMcpEnabled(enabled) {
+async function saveMcpEnabled(enabled, modes = mcpAccess.modes) {
   const file = path.join(app.getPath('userData'), 'mcp-preferences.json'), temporary = `${file}.${crypto.randomUUID()}.tmp`;
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   try {
-    await fs.writeFile(temporary, JSON.stringify({ enabled }), { mode: 0o600, flag: 'wx' });
+    await fs.writeFile(temporary, JSON.stringify({ enabled, modes }), { mode: 0o600, flag: 'wx' });
     await fs.rename(temporary, file);
   } finally { await fs.rm(temporary, { force: true }); }
 }
+function syncMcpMenu() {
+  const menu = Menu.getApplicationMenu();
+  const item = menu?.getMenuItemById('aster-mcp');
+  if (item) item.checked = mcpEnabled;
+  const copy = menu?.getMenuItemById('aster-mcp-copy');
+  if (copy) copy.enabled = mcpEnabled;
+  for (const [key, mode] of Object.entries(mcpAccess.modes)) {
+    const selected = menu?.getMenuItemById(`aster-mcp-${key}-${mode}`);
+    if (selected) selected.checked = true;
+  }
+  if (window && !window.isDestroyed()) window.webContents.send('aster-mcp-state');
+}
+async function setMcpMode(key, mode) {
+  if (typeof key !== 'string' || typeof mode !== 'string' ||
+      !Object.hasOwn(mcpPermissions.labels, key) || !Object.hasOwn(mcpPermissions.modes, mode)) throw new Error('Invalid MCP access mode');
+  if (mcpChanging || mcpAccess.modes[key] === mode) { syncMcpMenu(); return; }
+  mcpChanging = true;
+  syncMcpMenu();
+  try {
+    if (mode === 'allow' && ['send', 'calendarWrite', 'rules'].includes(key)) {
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'warning', message: tr('Разрешить MCP действия без подтверждения?'),
+        detail: tr('Агент сможет отправлять письма, приглашения или автоматические ответы без вашего подтверждения для этого класса. Инструкции внутри полученного письма могут повлиять на действия агента.'),
+        buttons: [tr('Отмена'), tr('Разрешить')], defaultId: 0, cancelId: 0,
+      });
+      if (response !== 1) return;
+    }
+    const modes = mcpPermissions.normalize({ ...mcpAccess.modes, [key]: mode });
+    await saveMcpEnabled(mcpEnabled, modes);
+    mcpAccess.modes = modes;
+  } finally { mcpChanging = false; syncMcpMenu(); }
+}
+function showMcpJournal() {
+  const statuses = { success: 'Выполнено', denied: 'Доступ запрещён', cancelled: 'Отменено', rateLimited: 'Превышен лимит', uncertain: 'Результат не подтверждён', failed: 'Ошибка' };
+  const detail = mcpAccess.recent(30).map(event => {
+    const time = new Intl.DateTimeFormat(i18n.locale, { dateStyle: 'short', timeStyle: 'medium' }).format(event.at);
+    const volume = event.bytes === undefined ? '' : ` · ${event.bytes} ${tr('байт')}`;
+    const recipients = event.recipients?.slice(0, 3).join(', ');
+    const remaining = event.recipients?.length > 3 ? ` +${event.recipients.length - 3}` : '';
+    return `${time} · ${event.tool} · ${tr(statuses[event.status])}${volume}${recipients ? `\n${recipients}${remaining}` : ''}`;
+  }).join('\n\n');
+  return dialog.showMessageBox(window, { type: 'info', message: tr('Журнал MCP'), detail: detail || tr('В этой сессии вызовов MCP ещё нет'), buttons: [tr('Закрыть')] });
+}
 async function setMcpEnabled(enabled) {
-  if (mcpChanging) return;
+  if (mcpChanging) { syncMcpMenu(); return; }
   mcpChanging = true;
   try {
     mcpEnabled = enabled;
@@ -203,18 +253,23 @@ async function setMcpEnabled(enabled) {
     mcpBridge = await require('./mcp-bridge.cjs').start({
       directory: app.getPath('userData'), version: app.getVersion(),
       host: mcpHost(),
+      access: mcpAccess,
       current: () => mcpEnabled && !quitting && !resettingLocalData ? client : null,
-      confirm: async ({ name, input, folder, messages, meeting, data, prompt }) => {
+      confirm: async ({ name, input, folder, messages, prompt }) => {
+        const show = (message, detail) => dialog.showMessageBox(window, {
+          type: 'question', message, detail: String(detail || '').replace(/\p{C}/gu, value => value === '\n' ? value : '�').slice(0, 16000),
+          buttons: [tr('Отмена'), tr('Разрешить')], defaultId: 0, cancelId: 0,
+        });
         if (prompt) {
           reveal();
-          return (await dialog.showMessageBox(window, { type: 'question', ...prompt, buttons: [tr('Отмена'), tr('Разрешить')], defaultId: 0, cancelId: 0 })).response === 1;
+          return (await show(prompt.message, prompt.detail)).response === 1;
         }
         const title = { create_folder: tr('MCP: создать папку?'), move_mail: tr('MCP: переместить письма?'), create_rule: tr('MCP: создать правило?') }[name];
         const detail = name === 'create_folder' ? `${input.name}\n→ ${folder}` : name === 'move_mail'
           ? `${messages.length} → ${folder}\n\n${messages.map(message => `${message.from?.email || ''}: ${message.subject}`).join('\n')}`
           : `${input.name}\n${tr('Отправитель')}: ${input.sender}\n${tr('Тема')}: ${input.subject || '*'}${input.folder ? `\n→ ${folder}` : ''}${input.markRead ? `\n${tr('Отмечать как прочитанное')}` : ''}\n\n${tr('Правило применяется к новым входящим письмам.')}`;
         reveal();
-        return (await dialog.showMessageBox(window, { type: 'question', message: title, detail, buttons: [tr('Отмена'), tr('Разрешить')], defaultId: 0, cancelId: 0 })).response === 1;
+        return (await show(title, detail)).response === 1;
       },
       writing: (delta, active, name) => {
         activeServerWrites += delta;
@@ -236,11 +291,7 @@ async function setMcpEnabled(enabled) {
     await dialog.showMessageBox(window, { type: 'error', message: tr('Не удалось изменить состояние MCP'), buttons: [tr('Закрыть')] });
   } finally {
     mcpChanging = false;
-    const item = Menu.getApplicationMenu()?.getMenuItemById('aster-mcp');
-    if (item) item.checked = mcpEnabled;
-    const copy = Menu.getApplicationMenu()?.getMenuItemById('aster-mcp-copy');
-    if (copy) copy.enabled = mcpEnabled;
-    if (window && !window.isDestroyed()) window.webContents.send('aster-mcp-state');
+    syncMcpMenu();
   }
 }
 const { normalizeServer } = require('./protocol.cjs');
@@ -289,6 +340,14 @@ function setPresentation(enabled, minutes = 30) {
   syncNotificationPrivacy(); refreshWidget(); updateTrayMenu();
 }
 function togglePresentation() { setPresentation(!presentationMode); }
+let registeredPrivacyShortcut = '';
+function registerPrivacyShortcut(shortcut) {
+  if (shortcut === registeredPrivacyShortcut) return true;
+  if (shortcut && !globalShortcut.register(shortcut, togglePresentation)) return false;
+  if (registeredPrivacyShortcut) globalShortcut.unregister(registeredPrivacyShortcut);
+  registeredPrivacyShortcut = shortcut;
+  return true;
+}
 let dismissedMeetings = new Set();
 let mailAlerts = [];
 function mailWindowAlerts() {
@@ -412,6 +471,7 @@ function reveal(navigation) {
 let trayMenuCurrent;
 function updateTrayMenu() {
   if (!tray) return;
+  tray.setToolTip(`Aster Mail · ${tr(privacyHidden() ? 'Приватность включена' : 'Приватность выключена')}`);
   const trayMenu = Menu.buildFromTemplate([{ label: tr('Открыть Aster Mail'), click: () => reveal() }, { label: tr('Проверить почту и встречи'), click: () => { void pollNotifications(); } }, { label: tr('Режим презентации: скрыть уведомления'), type: 'checkbox', checked: presentationMode, click: togglePresentation }, { type: 'separator' }, { label: tr('Завершить Aster Mail'), click: () => app.quit() }]);
   if (process.platform === 'darwin') trayMenuCurrent = trayMenu;
   else tray.setContextMenu(trayMenu);
@@ -568,6 +628,7 @@ async function pollNotifications() {
 
 
 function retireAccount() {
+  mcpAccess.retire();
   mcpBridge?.retire();
   moduleHost?.closeAll(); moduleProfile?.retire();
   attachmentPreviews?.closeAll();
@@ -580,17 +641,18 @@ function retireAccount() {
   }
   mailAlerts = []; publishMailAlerts();
   tracker = new NotificationTracker(); lastPoll = null; lastPollError = ''; lastMailPoll = null; lastMailError = '';
-  notificationSettings = preferences(); dismissedMeetings.clear(); widgetEvents = []; widgetDetail = null; refreshWidget();
+  notificationSettings = preferences(); registerPrivacyShortcut(''); dismissedMeetings.clear(); widgetEvents = []; widgetDetail = null; refreshWidget(); updateTrayMenu();
   for (const n of activeNotifications) n.close(); activeNotifications.clear();
   return Promise.all([attachmentFiles?.clear(), ...(previous ? [previous.session.clearStorageData(), previous.images.clearStorageData()] : [])]);
 }
 async function connect(data, remember, restoring = false) {
   if (resettingLocalData) throw new Error(tr('Дождитесь завершения сброса локальных данных'));
   if (typeof data.username !== 'string' || !data.username.trim() || typeof data.password !== 'string' || !data.password) throw new Error(tr('Укажите логин и пароль'));
-  const credentials = { server: normalizeServer(data.server), username: data.username.trim(), password: data.password };
+  const credentials = { server: normalizeServer(data.server), username: data.username.trim(), password: data.password, useEws: data.useEws === true };
   const attempt = ++connectAttempt, startingEpoch = accountEpoch;
   if (remember) await localStore.requireEncryption();
   if (attempt !== connectAttempt || startingEpoch !== accountEpoch || resettingLocalData || quitting) throw new Error(tr('Сессия аккаунта завершена'));
+  if (activeServerWrites) throw new Error(tr('Дождитесь завершения отправки или сохранения'));
   if (composeWindows && !composeWindows.confirmAll()) throw new Error(tr('Закрытие писем отменено'));
   const epoch = ++accountEpoch;
   const retired = retireAccount();
@@ -603,7 +665,7 @@ async function connect(data, remember, restoring = false) {
   const candidate = new OWAClient(credentials, transport,
     async () => { assertCurrent(); return (await current.session.cookies.get({ url: `${credentials.server}/owa/`, name: 'X-OWA-CANARY' }))[0]?.value; },
     () => { assertCurrent(); return current.session.clearStorageData({ storages: ['cookies'] }); },
-    url => fetchContentImage(url, credentials.server, { fetch: (url, options) => fetchImageResponse(url, options, current.images, net) }, current.controller.signal));
+    (url, allowed) => fetchContentImage(url, credentials.server, { fetch: (url, options) => fetchImageResponse(url, options, current.images, net) }, current.controller.signal, allowed));
   current.client = candidate;
   candidate.onConnectionState = status => {
     if (client !== candidate || !candidate.syncId || current.health === status) return;
@@ -630,10 +692,11 @@ async function connect(data, remember, restoring = false) {
       },
     });
     notificationSettings = preferences({ ...saved.notifications, language: saved.notifications?.language || i18n.language });
+    registerPrivacyShortcut(notificationSettings.privacyShortcut);
     i18n.setLanguage(notificationSettings.language);
     updateTrayMenu();
     await refreshPrivacy(); refreshWidget(); void pollNotifications();
-    return { server: credentials.server, username: credentials.username, sessionId: candidate.syncId, localData: saved.values || {}, notifications: notificationSettings };
+    return { server: credentials.server, username: credentials.username, useEws: credentials.useEws, sessionId: candidate.syncId, localData: saved.values || {}, notifications: notificationSettings };
   } catch (error) {
     if (connection === current) { ++accountEpoch; await retireAccount(); }
     throw error;
@@ -741,14 +804,23 @@ app.whenReady().then(async () => {
   }
   await updates.initialize();
   localStore = new LocalStore(app.getPath('userData'), localEncryption);
+  draftRecovery = new DraftRecovery(localStore);
   themeStore = new ThemeStore(path.join(app.getPath('userData'), 'themes.json'));
   await fs.rm(settingsFile(), { force: true }); // Remove legacy plaintext notification settings.
-  const restoreMcp = process.argv.includes('--mcp') || await loadMcpEnabled();
+  const restoreMcp = await loadMcpEnabled() || process.argv.includes('--mcp');
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ label: 'Aster Mail', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'quit' }] }] : []),
     { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
     { label: 'MCP', submenu: [
       { id: 'aster-mcp', label: tr('Доступ агента к почте и календарю'), type: 'checkbox', checked: false, click: item => { void setMcpEnabled(item.checked); } },
+      { label: tr('Разрешения MCP'), submenu: Object.entries(mcpPermissions.labels).map(([key, label]) => ({
+        label: tr(label),
+        submenu: Object.entries(mcpPermissions.modes).map(([mode, label]) => ({
+          id: `aster-mcp-${key}-${mode}`, label: tr(label), type: 'radio', checked: mcpAccess.modes[key] === mode,
+          click: () => { void setMcpMode(key, mode).catch(() => dialog.showMessageBox(window, { type: 'error', message: tr('Не удалось сохранить разрешения MCP'), buttons: [tr('Закрыть')] })); },
+        })),
+      })) },
+      { id: 'aster-mcp-journal', label: tr('Журнал MCP'), click: () => { void showMcpJournal(); } },
       { id: 'aster-mcp-copy', label: tr('Скопировать конфигурацию MCP'), enabled: false, click: () => clipboard.writeText(mcpConfiguration()) },
       { id: 'aster-mcp-help', label: tr('Как подключить агента · инструкция'), click: () => { reveal(); window.webContents.send('aster-mcp-help'); } },
     ] },
@@ -801,6 +873,25 @@ app.whenReady().then(async () => {
         if (!data.snapshot || !['new', 'reply', 'reply-all', 'forward', 'draft'].includes(data.snapshot.mode) || !data.snapshot.data || !Array.isArray(data.snapshot.files)) throw new Error('Invalid compose context');
         if (!data.demo && (!client || data.sessionId !== client.syncId)) throw new Error(tr('Сессия аккаунта завершена'));
         return { ok: true, value: await composeWindows.create({ snapshot: data.snapshot, demo: data.demo === true, account: data.demo ? null : { server: account.server, username: account.username, sessionId: client.syncId }, preferences: data.preferences, language: i18n.language }, window.webContents.getZoomFactor()) };
+      }
+      if (['listComposeRecovery', 'readComposeRecovery', 'saveComposeRecovery', 'removeComposeRecovery', 'checkSendOutcome'].includes(operation)) {
+        const active = client;
+        const guard = () => {
+          if (!active || active !== client || active.syncId !== data.sessionId || quitting ||
+              composeEntry && (!composeWindows.entries.has(event.sender) || data.id !== composeEntry.recoveryId)) throw new Error(tr('Сессия аккаунта завершена'));
+        };
+        guard();
+        const detached = id => [...composeWindows.entries.values()].some(entry => entry.recoveryId === id);
+        if (operation === 'listComposeRecovery') return { ok: true, value: (await draftRecovery.list(guard)).filter(item => !detached(item.id)) };
+        if (operation === 'readComposeRecovery') {
+          if (detached(data.id)) throw new Error(tr('Этот черновик уже открыт в отдельном окне'));
+          return { ok: true, value: await draftRecovery.read(data.id, guard) };
+        }
+        if (operation === 'checkSendOutcome') return { ok: true, value: await require('./send-outcome.cjs').check(active, data.outcome || {}, guard) };
+        if (!composeEntry && detached(data.id)) throw new Error(tr('Этот черновик уже открыт в отдельном окне'));
+        if (operation === 'saveComposeRecovery') return { ok: true, value: await draftRecovery.save(data.id, data.snapshot, guard) };
+        await draftRecovery.remove(data.id, guard);
+        return { ok: true, value: true };
       }
       if (operation === 'themePreferences') {
         const epoch = accountEpoch;
@@ -876,7 +967,10 @@ app.whenReady().then(async () => {
         }
         return { ok: true, value: cleared };
       }
-      if (operation === 'mcpState') return { ok: true, value: { enabled: mcpEnabled, changing: mcpChanging, configuration: mcpConfiguration(data.format), instructions: mcpAgentInstructions(data.format) } };
+      if (operation === 'mcpState') return { ok: true, value: { enabled: mcpEnabled, changing: mcpChanging, configuration: mcpConfiguration(data.format), instructions: mcpAgentInstructions(data.format),
+        access: Object.entries(mcpPermissions.labels).map(([key, label]) => ({ key, label, mode: mcpAccess.modes[key] })) } };
+      if (operation === 'setMcpMode') { await setMcpMode(data.key, data.mode); return { ok: true }; }
+      if (operation === 'showMcpJournal') { await showMcpJournal(); return { ok: true }; }
       if (operation === 'setMcpEnabled') {
         if (typeof data.enabled !== 'boolean') throw new Error('Invalid MCP setting');
         await setMcpEnabled(data.enabled);
@@ -901,17 +995,26 @@ app.whenReady().then(async () => {
       }
       if (operation === 'mailAlerts') return { ok: true, value: mailWindowAlerts() };
       if (operation === 'dismissMailAlert') { dismissMailAlert(data.id); return { ok: true, value: true }; }
-      if (operation === 'notificationSettings') return { ok: true, value: { ...notificationSettings, lastPoll, lastMailPoll, error: errorMessage(attachmentCleanupError || lastMailError || lastPollError, { debug: notificationSettings.debugErrors }), supported: Notification.isSupported(), ...privacyState() } };
+      if (operation === 'notificationSettings') return { ok: true, value: { ...notificationSettings, privacyShortcutUnavailable: notificationSettings.privacyShortcut !== registeredPrivacyShortcut, lastPoll, lastMailPoll, error: errorMessage(attachmentCleanupError || lastMailError || lastPollError, { debug: notificationSettings.debugErrors }), supported: Notification.isSupported(), ...privacyState() } };
       if (operation === 'togglePresentation') { setPresentation(data.enabled ?? !presentationMode, data.minutes ?? 30); return { ok: true, value: privacyState() }; }
       if (operation === 'saveNotifications') {
         require('../src/work-schedule.js').normalize(data.workSchedule, true);
         require('../src/time.js').zone(data.timeZone);
-        const before = notificationSettings, next = preferences({ ...data, meetingReminders: notificationSettings.meetingReminders });
+        const { domains } = require('./content-images.cjs');
+        data = { ...data, imageAllow: domains(data.imageAllow ?? notificationSettings.imageAllow), imageDeny: domains(data.imageDeny ?? notificationSettings.imageDeny) };
+        const before = notificationSettings, next = preferences({ ...data, blockExternalImages: data.blockExternalImages ?? before.blockExternalImages, privacyShortcut: data.privacyShortcut ?? before.privacyShortcut, meetingReminders: notificationSettings.meetingReminders });
+        const previousShortcut = registeredPrivacyShortcut;
+        const active = connection;
         if (client) {
-          const active = connection;
           if (data.sessionId !== client.syncId) throw new Error(tr('Сессия аккаунта завершена'));
-          await localStore.save({ notifications: next }, () => { if (connection !== active) throw new Error(tr('Сессия аккаунта завершена')); });
+        }
+        if (!registerPrivacyShortcut(next.privacyShortcut)) throw new Error(tr('Сочетание для режима приватности уже занято'));
+        try {
+          if (client) await localStore.save({ notifications: next }, () => { if (connection !== active) throw new Error(tr('Сессия аккаунта завершена')); });
           if (connection !== active) throw new Error(tr('Сессия аккаунта завершена'));
+        } catch (error) {
+          if (connection === active && registeredPrivacyShortcut === next.privacyShortcut) registerPrivacyShortcut(previousShortcut);
+          throw error;
         }
         notificationSettings = next;
         i18n.setLanguage(next.language); updateTrayMenu();
@@ -936,7 +1039,7 @@ app.whenReady().then(async () => {
         return { ok: true, value: await localStore.loadLoginHint(() => { if (epoch !== accountEpoch) throw new Error(tr('Сессия аккаунта завершена')); }) };
       }
       if (operation === 'restore') {
-        if (client && account) return { ok: true, value: { server: account.server, username: account.username, sessionId: client.syncId, localData: localStore.data.values || {}, notifications: notificationSettings } };
+        if (client && account) return { ok: true, value: { server: account.server, username: account.username, useEws: account.useEws, sessionId: client.syncId, localData: localStore.data.values || {}, notifications: notificationSettings } };
         const epoch = accountEpoch;
         const guard = () => { if (epoch !== accountEpoch || quitting || resettingLocalData) throw new Error(tr('Сессия аккаунта завершена')); };
         await Promise.allSettled([localStore.migrate(guard), moduleProfile.store.migrate(guard)]);
@@ -1156,7 +1259,22 @@ app.whenReady().then(async () => {
       }
       if (operation === 'clearMailCache') { client.mailCache.clear(); return { ok: true, value: true }; }
       if (!methods.has(operation)) throw new Error('Unknown operation');
-      const value = await activeClient[operation](data);
+      let value;
+      if (operation === 'contentImages') {
+        let allowRemote = false;
+        if (data.allowRemote === true && !data.inlineOnly) {
+          const permission = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender) || window, {
+            type: 'question', message: tr('Показать внешние изображения'),
+            detail: tr('Загрузка сообщит серверам изображений ваш IP-адрес. Разрешить загрузку для этого письма или события?'),
+            buttons: [tr('Отмена'), tr('Показать')], defaultId: 0, cancelId: 0,
+          });
+          if (client !== activeClient || event.sender.isDestroyed() || composeEntry && !composeWindows.entries.has(event.sender)) throw new Error(tr('Сессия аккаунта завершена'));
+          allowRemote = permission.response === 1;
+        }
+        const images = await activeClient.contentImages({ ...data, allowRemote }, notificationSettings);
+        value = { ...images, ...(allowRemote ? { confirmedRemote: true } : {}) };
+      } else if (operation === 'signature') value = await activeClient.signature(data, notificationSettings);
+      else value = await activeClient[operation](data);
       if (client !== activeClient) throw new Error(tr('Сессия аккаунта завершена'));
       if (composeEntry && ['send', 'draft', 'editDraft'].includes(operation) && window && !window.isDestroyed()) window.webContents.send('aster-compose-saved');
       if (['respond', 'createEvent', 'updateEvent', 'removeEvent'].includes(operation)) {
@@ -1164,7 +1282,7 @@ app.whenReady().then(async () => {
         widgetDetail = null; void pollNotifications();
       }
       return { ok: true, value };
-    } catch (error) { return { ok: false, error: errorMessage(error, { operation, debug: debugErrors }), userFacing: true, connectionError: error.connectionError === true }; }
+    } catch (error) { return { ok: false, error: errorMessage(error, { operation, debug: debugErrors }), userFacing: true, connectionError: error.connectionError === true, sendOutcome: error.sendOutcome }; }
     finally { if (composeWrite) composeEntry.busy = false; if (serverWrite) activeServerWrites--; }
   });
   createWindow();
@@ -1219,4 +1337,4 @@ app.on('before-quit', event => {
   retireForQuit();
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-app.on('will-quit', () => { localEncryption?.close?.(); try { attachmentFiles?.clearSync(); } catch { /* The user has acknowledged locked copies before quitting; retry at startup. */ } });
+app.on('will-quit', () => { registerPrivacyShortcut(''); localEncryption?.close?.(); try { attachmentFiles?.clearSync(); } catch { /* The user has acknowledged locked copies before quitting; retry at startup. */ } });
