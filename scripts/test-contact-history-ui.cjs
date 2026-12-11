@@ -4,8 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
-const profile = require('node:fs').mkdtempSync(path.join(require('node:os').tmpdir(), 'aster-contact-history-'));
-app.setPath('userData', profile); app.on('window-all-closed', () => {});
+app.setPath('userData', process.argv[2]); app.on('window-all-closed', () => {});
 let window;
 async function waitFor(expression) {
   const deadline = Date.now() + 8000;
@@ -16,8 +15,11 @@ async function waitFor(expression) {
   throw new Error(`UI did not become ready: ${expression}`);
 }
 app.whenReady().then(async () => {
+  let code = 0;
   try {
-    window = new BrowserWindow({ width: 1280, height: 850, show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    window = new BrowserWindow({ width: 1280, height: 850, show: false, webPreferences: {
+      sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
+    } });
     const js = code => window.webContents.executeJavaScript(code);
     await window.loadFile(path.join(root, 'src/index.html')); await waitFor('Boolean(document.querySelector("[data-action=demo]"))');
     await js('applyLanguage("ru"); document.querySelector("[data-action=demo]").click()'); await waitFor('state.demo && state.messages.length>0');
@@ -165,5 +167,9 @@ app.whenReady().then(async () => {
       avatar('И. Новикова', 4, 'TRANSPARENT@example.test').split('"')[1]`), true);
     console.log('PASS: team creation, transfer, rename, removal and saved membership; colleague cards, compose, scheduling and correspondence history; RU/EN and 100%/200%/narrow layouts.');
     console.log('PASS: avatars retain initials for missing, transparent, solid and invalid images and display usable photos.');
-  } finally { window?.destroy(); await fs.rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }); }
-}).then(() => app.exit(0), error => { console.error(error); app.exit(1); });
+  } catch (error) {
+    console.error(error);
+    code = 1;
+  }
+  process.send(code, () => process.exit(code));
+});

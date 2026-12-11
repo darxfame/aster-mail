@@ -51,7 +51,7 @@
     "test:windows-updates": "node scripts/test-native-windows-updates.cjs",
     "test:waiting-replies": "electron scripts/test-waiting-replies-ui.cjs",
     "test:mail-reminders": "electron scripts/test-mail-reminders-ui.cjs",
-    "test:contact-history": "electron scripts/test-contact-history-ui.cjs",
+    "test:contact-history": "node scripts/run-electron-fixture.cjs test-contact-history-ui.cjs",
     "test:window-chrome": "electron scripts/test-window-chrome-ui.cjs",
     "test:themes": "electron scripts/test-theme-ui.cjs",
     "test:air": "electron scripts/test-air-ui.cjs",
