@@ -20,7 +20,7 @@ app.whenReady().then(async () => {
     window = new BrowserWindow({ width: 1280, height: 850, show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
     const js = code => window.webContents.executeJavaScript(code);
     await window.loadFile(path.join(root, 'src/index.html')); await waitFor('Boolean(document.querySelector("[data-action=demo]"))');
-    await js('document.querySelector("[data-action=demo]").click()'); await waitFor('state.demo && state.messages.length>0');
+    await js('applyLanguage("ru"); document.querySelector("[data-action=demo]").click()'); await waitFor('state.demo && state.messages.length>0');
     await js(`state.view='contacts';loadView()`);
     assert.equal(await js('Boolean(document.querySelector("#colleagues-list [data-action=open-colleague]"))'), true, 'Pinned colleagues must be clickable');
     assert.equal(await js('$("#colleagues-list .avatar").textContent'), 'АС');
