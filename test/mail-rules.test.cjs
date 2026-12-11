@@ -6,7 +6,7 @@ const { OWAClient } = require('../desktop/owa.cjs');
 const { createTools } = require('../desktop/mcp-tools.cjs');
 const rule = () => ({ RuleId: 'rule&1', DisplayName: 'Invoices', Priority: '4', IsEnabled: 'true', IsNotSupported: 'false', IsInError: 'false', Conditions: { FromAddresses: { Address: { EmailAddress: 'anna@example.test', RoutingType: 'SMTP' } }, ContainsSubjectStrings: { String: 'Invoice' } }, Exceptions: '', Actions: { MarkAsRead: 'true', MoveToFolder: { FolderId: { '@_Id': 'target', '@_ChangeKey': 'key' } } } });
 function fixture() {
-  const client = new OWAClient({ server: 'https://mail.example.test', username: 'fictional' }, async () => assert.fail('Unexpected network'));
+  const client = new OWAClient({ useEws: true, server: 'https://mail.example.test', username: 'fictional' }, async () => assert.fail('Unexpected network'));
   const calls = []; let stored = rule(), blob = 'false', failure = false;
   client.syncId = 'session';
   client.ews = async (action, xml) => { calls.push({ action, xml }); if (action === 'GetInboxRules') return { InboxRules: { Rule: stored }, OutlookRuleBlobExists: blob }; if (failure) throw new Error('Lost response'); return {}; };

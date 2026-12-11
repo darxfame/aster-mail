@@ -665,7 +665,7 @@ async function loadReaderMeeting(selected, current, paint = renderReader) {
     let meeting;
     try {
       meeting = state.demo ? window.asterDemo.events.find(e => e.id === selected.meeting.id)
-        : await api(state.account?.useEws === false ? 'eventDetails' : 'event', ref(selected.meeting));
+        : await api(state.account?.useEws === true ? 'event' : 'eventDetails', ref(selected.meeting));
     } catch { /* The invitation can still display a previously verified response. */ }
     if (!current()) return;
     const cached = state.events.find(event => event.id === selected.meeting.id);
@@ -894,10 +894,17 @@ function renderContacts() {
   renderColleagues();
   mountContactsPaging($('.contacts-view'));
 }
-function connectModal() {
+function connectModal({ compatibility = false } = {}) {
+  compatibility &&= Boolean(state.account);
   const server = state.account?.server || loginHint?.server || '', protocol = 'https';
   const useEws = (state.account || loginHint)?.useEws === true;
-  modal(tr('Подключить Exchange'), tr('Адрес и логин вашего корпоративного OWA.'), `<form id="connect-form"><div class="server-address"><label class="field"><span>${tr("Протокол")}</span><select name="protocol"><option value="https" ${protocol === 'https' ? 'selected' : ''}>HTTPS</option><option value="custom">${tr("Свой · полный URL")}</option></select></label>${field('server', tr('Адрес OWA-сервера'), server.replace(/^https?:\/\//, ''), 'text', true)}</div><p id="protocol-note" class="form-note"></p>${field('username', tr('Логин · name@company.ru или DOMAIN\\login'), state.account?.username || loginHint?.username || '', 'text', true)}${field('password', tr('Пароль'), '', 'password', true)}<label class="checkbox"><input name="remember" type="checkbox">${tr("Запомнить пароль в защищённом системном хранилище")}</label><label class="checkbox"><input name="useEws" type="checkbox" ${useEws ? 'checked' : ''}>${tr('Использовать EWS для совместимости')}</label><p class="form-note">${tr("Поддерживаются формы OWA и NTLM на том же сервере. Если нужен VPN, подключите его до входа.")}</p><p class="form-note">${tr("Адрес, логин и настройки сохраняются зашифрованными. Пароль сохраняется только с этой галочкой; иначе после завершения приложения потребуется ввести его снова.")}${window.aster?.platform === 'darwin' ? ` ${tr('macOS может запросить Keychain для шифрования локального профиля даже без сохранения пароля Exchange.')}` : ''}</p>${formError()}${window.aster && !state.account ? tr('<button type="button" class="secondary" data-action="reset-local-data">Сбросить локальные настройки входа…</button>') : ''}<div class="modal-footer"><button type="button" class="secondary" data-action="demo">${tr("Посмотреть демо")}</button><button class="primary" type="submit">${tr("Подключиться")} ${icon('chevron')}</button></div></form>`);
+  modal(tr('Подключить Exchange'), tr('Адрес и логин вашего корпоративного OWA.'), `<form id="connect-form"><div class="server-address"><label class="field"><span>${tr("Протокол")}</span><select name="protocol"><option value="https" ${protocol === 'https' ? 'selected' : ''}>HTTPS</option><option value="custom">${tr("Свой · полный URL")}</option></select></label>${field('server', tr('Адрес OWA-сервера'), server.replace(/^https?:\/\//, ''), 'text', true)}</div><p id="protocol-note" class="form-note"></p>${field('username', tr('Логин · name@company.ru или DOMAIN\\login'), state.account?.username || loginHint?.username || '', 'text', true)}${field('password', tr('Пароль'), '', 'password', true)}<label class="checkbox"><input name="remember" type="checkbox">${tr("Запомнить пароль в защищённом системном хранилище")}</label>${compatibility ? `<label class="checkbox"><input name="useEws" type="checkbox" ${useEws ? 'checked' : ''}>${tr('Использовать EWS для совместимости')}</label>` : ''}<p class="form-note">${tr("Поддерживаются формы OWA и NTLM на том же сервере. Если нужен VPN, подключите его до входа.")}</p><p class="form-note">${tr("Адрес, логин и настройки сохраняются зашифрованными. Пароль сохраняется только с этой галочкой; иначе после завершения приложения потребуется ввести его снова.")}${window.aster?.platform === 'darwin' ? ` ${tr('macOS может запросить Keychain для шифрования локального профиля даже без сохранения пароля Exchange.')}` : ''}</p>${formError()}${window.aster && !state.account ? tr('<button type="button" class="secondary" data-action="reset-local-data">Сбросить локальные настройки входа…</button>') : ''}<div class="modal-footer"><button type="button" class="secondary" data-action="demo">${tr("Посмотреть демо")}</button><button class="primary" type="submit">${tr("Подключиться")} ${icon('chevron')}</button></div></form>`);
+  if (compatibility) {
+    const { server, username, protocol } = $('#connect-form').elements;
+    server.readOnly = true;
+    username.readOnly = true;
+    protocol.disabled = true;
+  }
   refreshProtocolNote();
 }
 function refreshProtocolNote() {
@@ -927,7 +934,7 @@ async function compose(mode = 'new', contact = null, snapshot = null, options = 
     try { source = await getServerSignature(); }
     catch (error) {
       if (!current()) return;
-      if (composeAccount?.useEws !== false) throw error;
+      if (composeAccount?.useEws === true) throw error;
       signatureNotice = tr('Подпись из OWA не загрузилась.');
     }
   }
@@ -1259,7 +1266,7 @@ async function settingsModal() {
     <h3 class="settings-section-title">${tr("Аккаунт Exchange")}</h3>
     <p class="form-note">${state.account ? `${tr("Аккаунт:")} ${esc(state.account.username)} · ${esc(state.account.server)}` : state.demo ? tr('Сейчас открыт демонстрационный аккаунт.') : tr('Аккаунт Exchange пока не подключён.')}</p>
     <button class="secondary ${state.account ? 'danger' : ''}" type="button" data-action="${state.account ? 'disconnect' : 'connect'}">${state.account ? tr('Выйти и удалить пароль') : tr('Подключить Exchange')}</button>
-    ${state.account ? `<button class="secondary" type="button" data-action="connect">${tr('Изменить режим подключения…')}</button>` : ''}
+    ${state.account ? `<button class="secondary" type="button" data-action="connect-compatibility">${tr('Изменить режим подключения…')}</button>` : ''}
     <h3 class="settings-heading">${tr("Данные на компьютере")}</h3>
     <p class="form-note">${tr("Подпись, коллеги и настройки сохраняются зашифрованными и удаляются при выходе. Кэш почты хранится только в памяти текущей сессии (до 24 МиБ). При открытии вложения создаётся временная копия для системного приложения; при выходе из аккаунта или завершении Aster она удаляется. При выходе кэш очищается.")}</p>
     <h3 class="settings-heading">${tr("Приложение")}</h3>
@@ -1459,8 +1466,8 @@ async function handleAction(button) {
     $('#modal').close(); return showComposeRecovery();
   }
   if (action === 'view') { state.mailSearch = null; state.view = button.dataset.view; state.query = ''; $('#search').value = ''; return loadView(); }
-  if (action === 'connect') {
-    if (!modalBusy && confirmDiscardChanges()) return connectModal();
+  if (action === 'connect' || action === 'connect-compatibility') {
+    if (!modalBusy && confirmDiscardChanges()) return connectModal({ compatibility: action === 'connect-compatibility' });
     return;
   }
   if (action === 'reset-local-data') {
@@ -1857,7 +1864,11 @@ document.addEventListener('submit', event => {
     }); return;
   }
   if (form.id === 'connect-form') submitForm(form, async data => {
-    const connected = await api('connect', { ...data, ...window.asterServer.address(data.protocol, data.server), remember: Boolean(data.remember), useEws: data.useEws === 'on' });
+    const address = window.asterServer.address(form.elements.protocol.value, data.server);
+    const previous = state.account || loginHint;
+    const sameAccount = previous?.server === address.server && previous.username === data.username.trim();
+    const useEws = sameAccount && (form.elements.useEws ? form.elements.useEws.checked : previous.useEws === true);
+    const connected = await api('connect', { ...data, ...address, remember: Boolean(data.remember), useEws });
     form.elements.password.value = ''; data.password = '';
     applyAccount(connected);
     state.demo = false; state.messages = []; state.selected = null; state.contacts = []; state.events = []; state.folders = [];

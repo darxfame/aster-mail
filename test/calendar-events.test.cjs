@@ -9,7 +9,7 @@ function xmlItem({ key = 'key-1', response = 'Organizer', type = 'Occurrence' } 
   return `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><GetItemResponse><ResponseMessages><GetItemResponseMessage><ResponseCode>NoError</ResponseCode><Items><CalendarItem><ItemId Id="event-1" ChangeKey="${key}"/><Subject>Project</Subject><Body BodyType="HTML">&lt;p&gt;Description&lt;/p&gt;</Body><Start>2026-10-29T08:00:00Z</Start><End>2026-10-29T09:00:00Z</End><MyResponseType>${response}</MyResponseType><IsRecurring>true</IsRecurring><CalendarItemType>${type}</CalendarItemType><EffectiveRights><Modify>true</Modify></EffectiveRights></CalendarItem></Items></GetItemResponseMessage></ResponseMessages></GetItemResponse></s:Body></s:Envelope>`;
 }
 const success = '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><Response><ResponseCode>NoError</ResponseCode></Response></s:Body></s:Envelope>';
-function client(handler) { const calls = []; const value = new OWAClient({ server: 'https://mail.example.com' }, async (url, options) => { calls.push({ url, options }); return handler(options, calls); }, async () => 'canary'); value.canary = 'canary'; return { value, calls }; }
+function client(handler) { const calls = []; const value = new OWAClient({ useEws: true, server: 'https://mail.example.com' }, async (url, options) => { calls.push({ url, options }); return handler(options, calls); }, async () => 'canary'); value.canary = 'canary'; return { value, calls }; }
 test('calendar creation and rescheduling use dedicated OWA actions and preserve the UTC instant', async () => {
   const json = Body => ({ status: 200, text: JSON.stringify({ Body }) });
   const { value, calls } = client(({ headers }) => headers.Action === 'GetCalendarEvent'
@@ -286,7 +286,7 @@ test('calendar removal refuses a stale item, resolves series and never retries a
 test('event attachment previews return a decoded byte budget alongside validated raster data', async () => {
   const { OWAClient } = require('../desktop/owa.cjs');
   const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=';
-  const client = new OWAClient({ server: 'https://mail.example.com' });
+  const client = new OWAClient({ useEws: true, server: 'https://mail.example.com' });
   client.eventDetails = async () => ({ attachments: [{ id: 'image', size: 100, type: 'image/png' }] });
   client.ews = async () => ({ FileAttachment: { ContentType: 'image/png', Content: pixel } });
   const result = await client.eventImage({ ref: { id: 'event' }, id: 'image' });

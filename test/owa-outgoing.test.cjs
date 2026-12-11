@@ -31,8 +31,8 @@ test('fixture-only JSON creation preserves HTML and explicit To/Cc/Bcc, and retu
   assert.equal(g.calls[0].payload.Body.Items[0].Body.BodyType, 'Text');
   assert.equal(g.calls[0].payload.Body.MessageDisposition, 'SendAndSaveCopy');
 });
-test('OWA-only entry points send and edit without SOAP; redirects never replay a write', async () => {
-  const f = fixture(() => undefined, false);
+test('default entry points send and edit without SOAP; redirects never replay a write', async () => {
+  const f = fixture();
   assert.equal(await f.client.send(values), true);
   assert.equal(await f.client.draft(values), true);
   assert.deepEqual(await f.client.editDraft({ ...values, action: 'save', ref: { id: 'draft', changeKey: 'fresh' } }), { id: 'draft', changeKey: 'updated' });
@@ -47,6 +47,27 @@ test('OWA-only entry points send and edit without SOAP; redirects never replay a
   const lost = fixture(() => ({ status: 307, text: '' }), false);
   await assert.rejects(lost.client.send(values), error => error.sendOutcome && /HTTP 307/.test(error.message));
   assert.deepEqual(lost.calls.map(call => call.action), ['CreateItem']);
+});
+test('only an explicit boolean enables the parallel compatibility transport', async () => {
+  for (const useEws of [undefined, null, false, 'true', 1]) {
+    const f = fixture(() => undefined, useEws);
+    await assert.rejects(f.client.ews('GetInboxRules', ''), { code: 'ErrorNotSupported' });
+    await f.client.send(values);
+    assert.deepEqual(f.calls.map(call => call.action), ['CreateItem']);
+    f.client.owaOnly = false;
+    await assert.rejects(f.client.ews('GetInboxRules', ''), { code: 'ErrorNotSupported' });
+    assert.equal(f.calls.length, 1);
+  }
+  const calls = [];
+  const legacy = new OWAClient({ server: 'https://mail.example.com', useEws: true }, async (url, options) => {
+    calls.push({ url, action: options.headers.SOAPAction });
+    return { status: 200, text: '<Envelope><ResponseCode>NoError</ResponseCode></Envelope>' };
+  }, async () => 'fictional');
+  legacy.canary = 'fictional';
+  await legacy.send(values);
+  assert.equal(calls.length, 1);
+  assert.equal(new URL(calls[0].url).pathname, '/EWS/Exchange.asmx');
+  assert.match(calls[0].action, /\/CreateItem"/);
 });
 test('ordinary OWA mail attaches files before sending and uses the resulting draft version', async () => {
   const file = { name: 'agenda.txt', type: 'text/plain', content: 'eA==' };

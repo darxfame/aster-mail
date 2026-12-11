@@ -5,7 +5,7 @@ const soap = body => `<Envelope><ResponseCode>NoError</ResponseCode>${body}</Env
 const original = '<Message><ItemId Id="draft&amp;id" ChangeKey="old&amp;key"/><ItemClass>IPM.Note</ItemClass><IsDraft>true</IsDraft><Subject>Draft &amp; subject</Subject><Body BodyType="HTML">  &lt;p&gt;Full body&lt;/p&gt;  </Body><ToRecipients><Mailbox><Name>Anna</Name><EmailAddress>anna@example.com</EmailAddress></Mailbox></ToRecipients><CcRecipients><Mailbox><EmailAddress>cc@example.com</EmailAddress></Mailbox></CcRecipients><BccRecipients><Mailbox><EmailAddress>hidden@example.com</EmailAddress></Mailbox></BccRecipients><Attachments><FileAttachment><AttachmentId Id="retained"/><Name>logo.png</Name><Size>8</Size><ContentType>image/png</ContentType><ContentId>logo@example.com</ContentId><IsInline>true</IsInline></FileAttachment></Attachments></Message>';
 function fixture({raw = original, fail = '', update = '<Message><ItemId Id="draft&amp;id" ChangeKey="updated&amp;key"/></Message>', attached = '<FileAttachment><AttachmentId Id="new" RootItemId="draft&amp;id" RootItemChangeKey="attached&amp;key"/></FileAttachment>'} = {}) {
   const calls = [];
-  const client = new OWAClient({server:'https://mail.example.com'}, async (_url, options) => {
+  const client = new OWAClient({ useEws: true, server:'https://mail.example.com'}, async (_url, options) => {
     const action = options.headers.SOAPAction.match(/\/([^/]+)"$/)[1];
     calls.push({action,body:options.body});
     if (action === fail) throw new Error('Lost response');

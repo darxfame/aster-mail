@@ -8,7 +8,7 @@ const response = (code, inner = '') => `<Envelope><ResolveNamesResponse><Respons
 const person = (name, email, routing = 'SMTP', extra = '') => `<Resolution><Mailbox><Name>${name}</Name><EmailAddress>${email}</EmailAddress><RoutingType>${routing}</RoutingType></Mailbox>${extra}</Resolution>`;
 function client(xml) {
   const calls = [];
-  const instance = new OWAClient(account, async (url, options) => { calls.push({ url, options }); return { status: 200, text: url.includes('/owa/') ? JSON.stringify({ Body: { ResponseCode: 'ErrorInvalidOperation' } }) : xml }; }, async () => 'canary'); instance.canary = 'canary';
+  const instance = new OWAClient({ ...account, useEws: true }, async (url, options) => { calls.push({ url, options }); return { status: 200, text: url.includes('/owa/') ? JSON.stringify({ Body: { ResponseCode: 'ErrorInvalidOperation' } }) : xml }; }, async () => 'canary'); instance.canary = 'canary';
   return { instance, calls };
 }
 test('meeting recipient lookup searches Active Directory even with no saved contacts', async () => {

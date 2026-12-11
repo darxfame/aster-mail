@@ -6,7 +6,7 @@ const { OWAClient } = require('../desktop/owa.cjs');
 const response = (extra = '', state = 'Disabled', allowed = 'All') => P.soap(`<m:GetUserOofSettingsResponse><m:ResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode></m:ResponseMessage><t:OofSettings><t:OofState>${state}</t:OofState><t:ExternalAudience>None</t:ExternalAudience><t:Duration><t:StartTime>2026-11-10T09:00:00Z</t:StartTime><t:EndTime>2026-11-11T18:00:00Z</t:EndTime></t:Duration><t:InternalReply lang="ru"><t:Message>&lt;p&gt;Away &amp;amp; back&lt;/p&gt;</t:Message></t:InternalReply><t:ExternalReply><t:Message/></t:ExternalReply>${extra}</t:OofSettings><m:AllowExternalOof>${allowed}</m:AllowExternalOof></m:GetUserOofSettingsResponse>`);
 function fixture() {
   const calls = [];
-  const client = new OWAClient({ server: 'https://mail.example.com', username: 'DOMAIN\\fictional' }, async (url, options) => {
+  const client = new OWAClient({ useEws: true, server: 'https://mail.example.com', username: 'DOMAIN\\fictional' }, async (url, options) => {
     calls.push({ url, options });
     if (options.headers.SOAPAction.includes('/SetUserOofSettings')) {
       if (client.failWrite) throw new Error('Lost response');

@@ -78,6 +78,7 @@ app.whenReady().then(async () => {
     const ewsSize = await js(cardGeometry);
     await js('state.account.useEws = false; requests.length = 0; openMeeting(fixtureMeeting)');
     assert.deepEqual(await js('requests'), ['eventDetails', 'eventConflicts']);
+    assert.equal(await js('Boolean(document.querySelector("#meeting-conflicts .meeting-conflicts"))'), false, 'An unknown result does not interrupt the calendar card');
     assert.equal(await js('document.querySelector(".meeting-card-header h2").textContent'), 'Fictional meeting');
     assert.deepEqual(await js('[...document.querySelectorAll(".meeting-toolbar button")].map(button => button.dataset.action)'),
       ['meeting-local-reminders', 'meeting-edit', 'meeting-reply', 'meeting-reply-all', 'meeting-forward', 'meeting-delete']);
@@ -151,6 +152,18 @@ app.whenReady().then(async () => {
     assert.deepEqual(await js('requests'), [{ operation: 'eventConflicts', data: interval }]);
     assert.equal(await js('document.querySelector(".meeting-banner .conflict-free strong").textContent === tr("Слот свободен")'), true);
     assert.equal(await js('document.querySelector(".meeting-banner [data-action=rsvp]") === null'), true);
+    await js(`(() => {
+      state.selected.meeting = { id: '', ...${JSON.stringify(interval)} };
+      api = async () => ({ kind: 'unknown', complete: false, ...${JSON.stringify(interval)} });
+      return loadReaderMeeting(state.selected, () => true);
+    })()`);
+    assert.equal(await js('Boolean($(".meeting-banner")) && !$(".meeting-banner .meeting-conflicts")'), true, 'An incomplete calendar response leaves the invitation readable without a warning');
+    await js(`api = async () => { throw new Error('Calendar temporarily unavailable'); }; loadReaderMeeting(state.selected, () => true)`);
+    assert.equal(await js('Boolean($(".meeting-banner")) && !$(".meeting-banner .meeting-conflicts")'), true, 'An unavailable calendar also leaves the invitation readable without a warning');
+    await js(`api = async () => ({
+      kind: 'busy', complete: false, ...${JSON.stringify(interval)}, conflicts: [{ ...${JSON.stringify(interval)}, title: 'Confirmed overlap' }]
+    }); loadReaderMeeting(state.selected, () => true)`);
+    assert.equal(await js('$(".meeting-banner .conflict-busy").textContent.includes("Confirmed overlap")'), true);
     await js(`(() => {
       state.selected.meeting = { id: 'linked-invitation', ...${JSON.stringify(interval)} };
       requests.length = 0;

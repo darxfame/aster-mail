@@ -40,7 +40,7 @@ test('calendar view explicitly expands instances and requires proven completenes
   assert.equal(C.normalize({}, meeting).kind, 'unknown');
 });
 test('conflicts read the current event and query only its current interval without writes', async () => {
-  const client = new OWAClient({ server: 'https://mail.example.test', username: 'fictional' }, async () => assert.fail('Unexpected transport'), async () => 'token');
+  const client = new OWAClient({ server: 'https://mail.example.test', username: 'fictional', useEws: true }, async () => assert.fail('Unexpected transport'), async () => 'token');
   const calls = [];
   client.eventDetails = async ref => { assert.equal(ref.id, 'old'); return { ...meeting, changeKey: 'fresh' }; };
   client.ews = async (operation, body) => { calls.push(operation); assert.match(body, /00:30:00/); return { RootFolder: { '@_IncludesLastItemInRange': 'true', '@_TotalItemsInView': '0', Items: '' } }; };
@@ -112,10 +112,10 @@ test('OWA confirms incomplete calendar reads using browser free/busy for the own
 test('an invitation with known times needs no calendar item to check the account calendar', async () => {
   const client = new OWAClient({ server: 'https://mail.example.test', username: 'fictional' }, async () => assert.fail('Unexpected transport'), async () => 'token');
   client.eventDetails = async () => assert.fail('The invitation has no calendar item');
-  client.ews = async (operation, body) => {
-    assert.equal(operation, 'FindItem');
-    assert.match(body, /<t:DistinguishedFolderId Id="calendar"\/>/);
-    return { RootFolder: { '@_IncludesLastItemInRange': 'true', '@_TotalItemsInView': '0', Items: '' } };
+  client.ews = async () => assert.fail('No EWS in the default connection');
+  client.calendarView = async range => {
+    assert.deepEqual(range, C.range(meeting));
+    return { IncludesLastItemInRange: true, Items: [] };
   };
   assert.equal((await client.eventConflicts({ start: meeting.start, end: meeting.end })).kind, 'free');
   assert.equal((await client.eventConflicts({ start: meeting.end, end: meeting.start })).kind, 'unknown');

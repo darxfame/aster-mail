@@ -130,7 +130,7 @@ body.custom-theme .toast { background: var(--surface); color: var(--text); }
 .meeting-conflicts small { display:block; margin-top:6px; }
 .conflict-free { border-left:4px solid #438565; }
 .conflict-busy { border-left:4px solid #bc5662; }
-.conflict-tentative,.conflict-unknown { border-left:4px solid #ad853f; }
+.conflict-tentative { border-left:4px solid #ad853f; }
 
 .compose-attachment-card { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px; border:1px solid var(--line); border-radius:8px; margin:6px 0; }
 .compose-attachment-card > span { flex:1 1 160px; min-width:0; overflow-wrap:anywhere; }

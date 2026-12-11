@@ -90,7 +90,7 @@ test('opening the same inline image again and marking mail read do not redownloa
     if(options.headers.SOAPAction) {downloads++; return {status:200,text:`<Envelope><ResponseCode>NoError</ResponseCode><FileAttachment><ContentType>image/png</ContentType><Content>${pixel}</Content></FileAttachment></Envelope>`};}
     if(options.headers.Action==='UpdateItem') return json({Items:[{ItemId:{Id:'mail',ChangeKey:'new-key'}}]});
     return json({Items:[{ItemId:{Id:'mail',ChangeKey:'key'},Subject:'Image',Body:{BodyType:'HTML',Value:'<img src="cid:logo">'},Attachments:[{AttachmentId:{Id:'image'},ContentId:'logo',Size:8,ContentType:'image/png'}]}]});
-  });
+  }, true);
   const ref={id:'mail',changeKey:'key'};
   const first=await c.contentImages({kind:'message',ref}); await c.contentImages({kind:'message',ref});
   await c.change({ref,field:'IsRead',value:true}); await c.contentImages({kind:'message',ref:{...ref,changeKey:'new-key'}});

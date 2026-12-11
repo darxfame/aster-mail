@@ -17,10 +17,11 @@ async function loadMeetingConflicts(meeting) {
   } catch { return { kind: 'unknown', complete: false, conflicts: [], tentative: [] }; }
 }
 function meetingConflictMarkup(result) {
-  const kind = result?.kind || 'loading';
-  const label = { loading: tr('Проверяем занятость…'), free: tr('Слот свободен'), busy: tr('Есть пересечение'), tentative: tr('Есть предварительная занятость'), unknown: tr('Занятость не удалось проверить') }[kind];
-  const rows = [...(result?.conflicts || []), ...(result?.tentative || [])].slice(0, 5);
-  return `<section class="meeting-conflicts conflict-${kind}" role="status"><strong>${esc(label)}</strong>${result?.updated && result.start ? `<p>${tr('Актуальное время встречи')} · ${esc(dateFormat(result.start, { day: 'numeric', month: 'short' }))} · ${esc(time(result.start))}–${esc(time(result.end))}</p>` : ''}${result && !result.complete && kind !== 'unknown' ? `<p>${tr('Проверка неполная: возможны другие пересечения.')}</p>` : ''}${rows.map(item => `<p>${esc(time(item.start))}–${esc(time(item.end))} · ${esc(item.title || tr('Занятое время'))}</p>`).join('')}</section>`;
+  const kind = result?.kind;
+  const label = { free: tr('Слот свободен'), busy: tr('Есть пересечение'), tentative: tr('Есть предварительная занятость') }[kind];
+  if (!label || kind === 'free' && !result.complete) return '';
+  const rows = [...(result.conflicts || []), ...(result.tentative || [])].slice(0, 5);
+  return `<section class="meeting-conflicts conflict-${kind}" role="status"><strong>${esc(label)}</strong>${result.updated && result.start ? `<p>${tr('Актуальное время встречи')} · ${esc(dateFormat(result.start, { day: 'numeric', month: 'short' }))} · ${esc(time(result.start))}–${esc(time(result.end))}</p>` : ''}${rows.map(item => `<p>${esc(time(item.start))}–${esc(time(item.end))} · ${esc(item.title || tr('Занятое время'))}</p>`).join('')}</section>`;
 }
 /* Meeting views share the existing dialog, forms, planner and isolated content policy. */
 let activeMeeting = null, meetingEdit = null, meetingRequest = 0;

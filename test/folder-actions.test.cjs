@@ -4,7 +4,7 @@ const { OWAClient } = require('../desktop/owa.cjs');
 const soap = body => `<Envelope><ResponseCode>NoError</ResponseCode>${body}</Envelope>`;
 function fixture(fail = '') {
   const calls = [];
-  const client = new OWAClient({server:'https://mail.example.com',username:'me@example.com',password:'fake'},async (_url, options) => {
+  const client = new OWAClient({ useEws: true, server:'https://mail.example.com',username:'me@example.com',password:'fake'},async (_url, options) => {
     const action = options.headers.SOAPAction.match(/\/([^/]+)"$/)[1]; calls.push({action, body:options.body});
     if (action === fail) throw new Error('Lost response');
     return {status:200,text:soap(action === 'GetFolder' ? '<Folder><FolderId Id="custom&amp;id" ChangeKey="fresh&amp;key"/><DisplayName>Custom</DisplayName></Folder>' : '')};
@@ -84,7 +84,7 @@ test('a lost mutation reply is not replayed and clears stale cached counts', asy
 test('failed system identity reads keep folders readable but block rename and trash by raw ID', async () => {
   for (const failedAlias of ['inbox', 'archive']) {
     const writes = [];
-    const client = new OWAClient({server:'https://mail.example.com'}, async (_url, options) => {
+    const client = new OWAClient({ useEws: true, server:'https://mail.example.com'}, async (_url, options) => {
       if (options.headers.SOAPAction) { writes.push(options.headers.SOAPAction); throw new Error('Unexpected write'); }
       const body = JSON.parse(options.body).Body;
       if (options.headers.Action === 'GetFolder') {
@@ -105,7 +105,7 @@ test('failed system identity reads keep folders readable but block rename and tr
 });
 test('an explicitly absent optional archive permits custom folder mutations', async () => {
   const writes = [];
-  const client = new OWAClient({server:'https://mail.example.com'}, async (_url, options) => {
+  const client = new OWAClient({ useEws: true, server:'https://mail.example.com'}, async (_url, options) => {
     if (options.headers.SOAPAction) {
       const action = options.headers.SOAPAction.match(/\/([^/]+)"$/)[1];
       writes.push(action);
@@ -126,7 +126,7 @@ test('an explicitly absent optional archive permits custom folder mutations', as
 const syncAliases = ['syncissues', 'conflicts', 'localfailures', 'serverfailures'];
 function synchronizationFixture(failure) {
   const writes = [], lookups = [];
-  const client = new OWAClient({server:'https://mail.example.test'}, async (_url, options) => {
+  const client = new OWAClient({ useEws: true, server:'https://mail.example.test'}, async (_url, options) => {
     if (options.headers.SOAPAction) {
       const action = options.headers.SOAPAction.match(/\/([^/]+)"$/)[1];
       if (action === 'GetFolder') return {status:200,text:soap('<Folder><FolderId Id="custom" ChangeKey="fresh"/></Folder>')};

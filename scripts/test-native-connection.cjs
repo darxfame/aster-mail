@@ -265,7 +265,7 @@ app.whenReady().then(async () => {
     console.log('PASS: native Electron form login, gzip response and first authenticated read');
     console.log(`Request lifecycle: ${order.join(' → ')}`);
     const { diagnose } = require('./owa-diagnostics/probe.cjs');
-    const report = await diagnose({ server: origin, username: 'fictional', password: 'fictional' }, transport, async () => null);
+    const report = await diagnose({ server: origin, username: 'fictional', password: 'fictional', useEws: true }, transport, async () => null);
     assert.deepEqual(report, { schema: 1, checks: [
       { operation: 'OWA login', result: 'ok', requests: [{ method: 'GET', http: 200, type: 'unspecified' }, { method: 'POST', http: 200, type: 'unspecified' }] },
       { operation: 'OWA GetFolder', result: 'ok', requests: [{ method: 'POST', http: 200, type: 'unspecified' }] },
@@ -282,7 +282,7 @@ app.whenReady().then(async () => {
     assert.ok(disconnected.checks.slice(1).every(check => check.result === 'skipped' && !check.requests.length));
     console.log('PASS: native OWA/EWS diagnostics with a 404 and no raw data in the report');
     const ewsBeforeOwa = ewsRequests;
-    const owa = new OWAClient({ server: origin, username: 'fictional', password: 'fictional', useEws: false }, transport, async () => null);
+    const owa = new OWAClient({ server: origin, username: 'fictional', password: 'fictional' }, transport, async () => null);
     await owa.authenticate();
     const rules = await owa.mailRules();
     assert.equal(rules.owa, true);

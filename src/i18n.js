@@ -557,8 +557,6 @@
     "Слот свободен": "Time slot is free",
     "Есть пересечение": "Scheduling conflict",
     "Есть предварительная занятость": "Tentative scheduling conflict",
-    "Занятость не удалось проверить": "Could not check availability",
-    "Проверка неполная: возможны другие пересечения.": "The check is incomplete: there may be other conflicts.",
     "Занятое время": "Busy time",
     "Режим презентации или автоматическая защита содержимого активны.": "Presentation mode or automatic content protection is active.",
     "Открыть письмо": "Open message",

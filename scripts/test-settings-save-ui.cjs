@@ -43,9 +43,47 @@ app.whenReady().then(async () => {
     console.log('PASS: debug saves offline, no signature/list reload, reader preserved, explicit signature read failure preserves preference and permits saving.');
 
     await js('connectModal()');
+    assert.equal(await js('Boolean(document.querySelector("#connect-form").elements.useEws)'), false);
+    await js(`document.querySelector('#modal').close(); window.requestedModes = []; window.originalSettingsApi = api;
+      api = async (operation, data) => {
+        if (operation === 'connect') {
+          requestedModes.push(data.useEws);
+          throw new Error('Fictional connect attempt');
+        }
+        return originalSettingsApi(operation, data);
+      };
+      settingsModal().then(() => document.querySelector('#settings-tab-account').click())`);
+    await js('document.querySelector("[data-action=connect-compatibility]").click()');
     assert.equal(await js('document.querySelector("#connect-form").elements.useEws.checked'), false);
-    await js('state.account.useEws = true; connectModal()');
+    assert.equal(await js('document.querySelector("#connect-form").elements.username.readOnly'), true);
+    await js(`(() => {
+      const form = document.querySelector('#connect-form');
+      form.elements.password.value = 'fictional';
+      form.elements.useEws.checked = true;
+      form.requestSubmit();
+    })()`);
+    await waitFor('requestedModes.length === 1 && !modalBusy');
+    assert.deepEqual(await js('requestedModes'), [true]);
+    await js(`document.querySelector('#modal').close(); state.account.useEws = true;
+      settingsModal().then(() => document.querySelector('#settings-tab-account').click())`);
+    await js('document.querySelector("[data-action=connect-compatibility]").click()');
     assert.equal(await js('document.querySelector("#connect-form").elements.useEws.checked'), true);
+    await js(`(() => {
+      const form = document.querySelector('#connect-form');
+      form.elements.password.value = 'fictional';
+      form.elements.useEws.checked = false;
+      form.requestSubmit();
+    })()`);
+    await waitFor('requestedModes.length === 2 && !modalBusy');
+    assert.deepEqual(await js('requestedModes'), [true, false]);
+    await js(`document.querySelector('#modal').close(); connectModal(); (() => {
+      const form = document.querySelector('#connect-form');
+      form.elements.password.value = 'fictional';
+      form.elements.username.value = 'different-fictional-user';
+      form.requestSubmit();
+    })()`);
+    await waitFor('requestedModes.length === 3 && !modalBusy');
+    assert.deepEqual(await js('requestedModes'), [true, false, false]);
     await js('document.querySelector("#modal").close(); state.account.useEws = false; state.signature = "Local test signature"; compose()');
     assert.equal(await js('document.querySelector("#modal").open && Boolean(document.querySelector("#compose-form"))'), true);
     assert.match(await js('composeData.editor.read().body'), /Local test signature/);

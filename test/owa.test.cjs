@@ -7,7 +7,7 @@ const ok = body => ({ status: 200, text: JSON.stringify({ Body: body }) });
 const soapOK = extra => `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><Response><ResponseCode>NoError</ResponseCode>${extra || ''}</Response></s:Body></s:Envelope>`;
 function mock(handler) {
   const calls = [];
-  const client = new OWAClient(account, async (url, options) => { calls.push({ url, options }); return handler(url, options, calls); }, async () => 'test-canary');
+  const client = new OWAClient({ ...account, useEws: true }, async (url, options) => { calls.push({ url, options }); return handler(url, options, calls); }, async () => 'test-canary');
   client.canary = 'test-canary';
   return { client, calls };
 }

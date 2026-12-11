@@ -9,7 +9,7 @@ const success = '<Envelope><ResponseCode>NoError</ResponseCode></Envelope>';
 function fixture() {
   const requests = [], approvals = [], writes = [], invokes = [];
   const state = { live: true, key: 'draft-key', fail: '', allowed: true };
-  const client = new OWAClient({ server: 'https://mail.example.test', username: 'self@example.test', password: 'never-expose' }, async (url, options) => {
+  const client = new OWAClient({ useEws: true, server: 'https://mail.example.test', username: 'self@example.test', password: 'never-expose' }, async (url, options) => {
     const soap = options.headers?.SOAPAction?.match(/\/([^/]+)"$/)?.[1];
     const action = soap || (options.binary ? 'GetFileAttachment' : new URL(url).searchParams.get('action')); requests.push({ action, options });
     if (options.binary) return { status: 200, buffer: Buffer.from('payload') };

@@ -25,7 +25,7 @@ class OWAClient {
   constructor(account, transport, cookieToken, clearCookies = async () => {}, imageTransport = null) {
     this.origin = P.normalizeServer(account.server, account.allowHttp === true);
     this.account = account;
-    this.owaOnly = account.useEws === false;
+    this.owaOnly = account.useEws !== true;
     this.transport = transport;
     this.cookieToken = cookieToken;
     this.clearCookies = clearCookies;
@@ -127,7 +127,7 @@ class OWAClient {
     finally { if (['CreateItem', 'CreateAttachment', 'SendItem', 'UpdateItem', 'MoveItem', 'DeleteItem', 'UpdateInboxRules', 'MarkAllItemsAsRead', 'CreateFolder', 'UpdateFolder', 'MoveFolder'].includes(action)) this.mailCache.clear({ preserveImages: true }); }
   }
   async requestSOAP(action, xml) {
-    if (this.owaOnly) throw Object.assign(new Error(tr('Действие недоступно при текущем подключении.')), { code: 'ErrorNotSupported' });
+    if (this.account.useEws !== true || this.owaOnly) throw Object.assign(new Error(tr('Действие недоступно при текущем подключении.')), { code: 'ErrorNotSupported' });
     if (!this.canary) await this.authenticate();
     // Sending is deliberately never retried: a lost reply does not mean the server did not send.
     const response = await this.transport(`${this.origin}/EWS/Exchange.asmx`, {

@@ -29,7 +29,7 @@ test('accepted meetings are green before opening; opening reads details without 
   const pending = C.normalize({ ItemId: { Id: 'pending' }, ResponseType: 'Unknown' });
   assert.equal(E.kind(pending), 'pending');
   const calls = [];
-  const client = new OWAClient({ server: 'https://mail.example.com' }, async (_url, options) => {
+  const client = new OWAClient({ useEws: true, server: 'https://mail.example.com' }, async (_url, options) => {
     calls.push(options);
     return { status: 200, text: '<Envelope><Body><GetItemResponse><ResponseCode>NoError</ResponseCode><Items><CalendarItem><ItemId Id="accepted" ChangeKey="version"/><Subject>Already accepted</Subject><Start>2026-10-29T07:00:00Z</Start><End>2026-10-29T07:30:00Z</End><MyResponseType>Accept</MyResponseType></CalendarItem></Items></GetItemResponse></Body></Envelope>' };
   }, async () => 'canary'); client.canary = 'canary';

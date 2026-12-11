@@ -13,7 +13,7 @@ function fixture() {
   const calls = [], approvals = [], writes = [];
   const state = { key: 'key', allowed: true, response: 'Organizer', lost: false, retired: false };
   const event = (master = false) => `<Envelope><ResponseCode>NoError</ResponseCode><Items><CalendarItem><ItemId Id="${master ? 'master' : 'event'}" ChangeKey="${master ? 'master-' : ''}${state.key}"/><Subject>Planning</Subject><Start>${start}</Start><End>${end}</End><Body BodyType="HTML">&lt;p&gt;Fictional meeting&lt;/p&gt;</Body><MyResponseType>${state.response}</MyResponseType><CalendarItemType>${master ? 'RecurringMaster' : 'Occurrence'}</CalendarItemType><IsRecurring>true</IsRecurring><EffectiveRights><Modify>true</Modify></EffectiveRights><RequiredAttendees><Attendee><Mailbox><EmailAddress>anna@example.test</EmailAddress></Mailbox></Attendee></RequiredAttendees></CalendarItem></Items></Envelope>`;
-  const active = new OWAClient({ server: 'https://mail.example.test', username: 'DOMAIN\\fictional', password: 'do-not-expose' }, async (url, options) => {
+  const active = new OWAClient({ useEws: true, server: 'https://mail.example.test', username: 'DOMAIN\\fictional', password: 'do-not-expose' }, async (url, options) => {
     const action = options.headers.SOAPAction?.match(/\/([^/]+)"$/)?.[1] || new URL(url).searchParams.get('action');
     calls.push({ action, options });
     if (action === 'GetItem') return { status: 200, text: event(options.body.includes('RecurringMasterItemId')) };

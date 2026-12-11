@@ -8,7 +8,7 @@ const soap = value => `<Envelope><ResponseCode>NoError</ResponseCode>${value}</E
 const account = { server: 'https://mail.example.com', username: 'user@example.com', password: 'fictional' };
 function client(handler, remote) {
   const calls = [];
-  const instance = new OWAClient(account, async (url, options) => { calls.push({ url, options }); return handler(url, options, calls); }, async () => 'canary', async () => {}, remote);
+  const instance = new OWAClient({ ...account, useEws: true }, async (url, options) => { calls.push({ url, options }); return handler(url, options, calls); }, async () => 'canary', async () => {}, remote);
   instance.canary = 'canary'; return { instance, calls };
 }
 test('read status and favorites still use OWA JSON with receipts suppressed', () => {

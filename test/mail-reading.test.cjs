@@ -6,10 +6,14 @@ const P = require('../desktop/protocol.cjs');
 const source = fs.readFileSync(require.resolve('../src/app.js'), 'utf8');
 const functions = source.slice(source.indexOf('function applyMessageRead('), source.indexOf('function rsvpButtons('));
 function reader(api) {
-  const state = { generation: 1, folder: 'inbox', query: '', filter: 'unread', offset: 2, folders: [{ id: 'inbox-id', wellKnown: 'inbox', unread: 2 }], messages: ['a', 'b'].map(id => ({ id, read: false, changeKey: `key-${id}`, parentId: 'inbox-id' })) };
+  const state = { generation: 1, folder: 'inbox', query: '', filter: 'unread', offset: 2, events: [], folders: [{ id: 'inbox-id', wellKnown: 'inbox', unread: 2 }], messages: ['a', 'b'].map(id => ({ id, read: false, changeKey: `key-${id}`, parentId: 'inbox-id' })) };
   const errors = [], nodes = { '#reader': { contains: () => false } };
   let focused;
   const context = vm.createContext({ closeMailAttachmentPreview() {}, window: { asterLoading: require('../src/loading-ui.js') }, errorText: require('../src/errors.js').message, tr: value => value, esc: value => value, state, api, messageOpenSequence: 0, readingMessages: new Map(), ref: m => ({ id: m.id, changeKey: m.changeKey }), document: { body: { classList: { add() {} } }, querySelectorAll: () => state.messages.map(message => ({ dataset: { id: message.id }, focus() { focused = message.id; } })) }, $: key => nodes[key] || {}, icon: () => '', clearError() { errors.length = 0; }, renderMail() { nodes['#reader'].innerHTML = 'Message list'; }, renderMessages() {}, renderReader() {}, renderSidebar() {}, showError: error => errors.push(error.message) });
+  context.window.asterEvents = require('../src/events.js');
+  context.window.asterMeetingConflicts = require('../src/meeting-conflicts.js');
+  const meetingUI = fs.readFileSync(require.resolve('../src/meeting-ui.js'), 'utf8');
+  vm.runInContext(meetingUI.slice(0, meetingUI.indexOf('function meetingConflictMarkup(')), context);
   vm.runInContext(functions, context);
   context.document.querySelector = () => null;
   context.toast = () => {};
@@ -41,16 +45,16 @@ test('opening mail marks the actual message read before loading meeting status',
   const calls = [];
   const r = reader(async (operation, data) => { calls.push([operation, data]); return operation === 'message' ? { ...r.state.messages.find(m => m.id === data.id), meeting: { id: 'meeting' } } : operation === 'change' ? { changeKey: 'fresh' } : {}; });
   await r.open('a');
-  assert.deepEqual(calls.map(c => c[0]), ['message', 'change', 'event']);
+  assert.deepEqual(calls.map(c => c[0]), ['message', 'change', 'eventDetails']);
   assert.equal(calls[1][1].ref.id, 'a'); assert.equal(calls[1][1].value, true);
   assert.equal(r.state.messages[0].read, true); assert.equal(r.state.folders[0].unread, 1);
   assert.equal(r.state.offset, 1); assert.equal(r.state.selected.changeKey, 'fresh');
 });
-test('switching while a meeting loads never marks the newly selected message with the old reference', async () => {
+test('switching while a meeting loads never marks the newly selected message with the old reference', { timeout: 5000 }, async () => {
   let finishEvent; const changes = [];
   const r = reader(async (operation, data) => {
     if (operation === 'message') return { ...r.state.messages.find(m => m.id === data.id), ...(data.id === 'a' ? { meeting: { id: 'meeting' } } : {}) };
-    if (operation === 'event') return new Promise(resolve => { finishEvent = resolve; });
+    if (operation === 'eventDetails') return new Promise(resolve => { finishEvent = resolve; });
     changes.push(data.ref.id); return { changeKey: `updated-${data.ref.id}` };
   });
   const first = r.open('a');
@@ -162,7 +166,7 @@ test('failed or duplicate revisit actions preserve the reader and do not retry t
 
 test('conversation summaries use the EWS conversation ID and retain cross-folder item references', async () => {
   const { OWAClient } = require('../desktop/owa.cjs');
-  const client = new OWAClient({ server: 'https://mail.example.test' }, () => assert.fail('Unexpected network'));
+  const client = new OWAClient({ useEws: true, server: 'https://mail.example.test' }, () => assert.fail('Unexpected network'));
   client.ews = async (operation, request) => {
     assert.equal(operation, 'GetConversationItems');
     assert.match(request, /<t:ConversationId Id="thread&amp;id"/);
