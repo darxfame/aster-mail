@@ -39,7 +39,7 @@ test('OWA-only entry points send and edit without SOAP; redirects never replay a
   assert.deepEqual(f.calls.map(call => call.action), ['CreateItem', 'CreateItem', 'GetItem', 'UpdateItem']);
   assert.ok(f.calls.filter(call => call.action !== 'GetItem').every(call => call.followRedirects === false));
   f.calls.length = 0;
-  await assert.rejects(f.client.ews('GetInboxRules', ''), /требует EWS/);
+  await assert.rejects(f.client.ews('GetInboxRules', ''), { code: 'ErrorNotSupported' });
   await assert.rejects(f.client.send({ ...values, meeting: {}, kind: 'forward' }), /Invalid meeting scope/);
   await assert.rejects(f.client.send({ ...values, attachments: [{ name: 'x', content: '!' }] }), /Некорректное вложение/);
   assert.deepEqual(f.calls, []);

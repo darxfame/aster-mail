@@ -164,7 +164,7 @@ app.whenReady().then(async () => {
     await waitFor('!document.querySelector("[data-rules-load]").disabled');
     assert.equal(await js('document.querySelector("[data-rules-new]").disabled'), true);
     await openRule(0);
-    assert.match(await js('document.querySelector("[data-rules-editor]").textContent'), /изменяйте правила в браузерном OWA/);
+    assert.match(await js('document.querySelector("[data-rules-editor]").textContent'), /Правила доступны для просмотра/);
     assert.equal(await js('document.querySelector("[data-rule-save]").disabled'), true);
     await js(`(() => {
       const request = api;

@@ -1,10 +1,10 @@
 let demoRules = [{ id: 'demo-rule', revision: 'demo', name: null, sender: 'anna@example.test', subject: '', folder: '', markRead: true, enabled: true, priority: 0, editable: true }];
 
 function mailRuleReadOnlyReason(reason) {
-  if (reason === 'owa') return tr('В режиме без EWS изменяйте правила в браузерном OWA.');
+  if (reason === 'owa') return tr('Правила доступны для просмотра.');
   if (reason === 'outlook') return tr('В ящике есть клиентские правила Outlook. Редактируйте правила через OWA или Outlook, чтобы сохранить их.');
-  if (reason === 'server') return tr('Exchange сообщает, что правило повреждено или недоступно через EWS. Проверьте его в OWA или Outlook.');
-  return tr('В этом правиле есть условия или действия, которые Aster пока не редактирует. Откройте правило в OWA или Outlook.');
+  if (reason === 'server') return tr('Exchange не разрешает редактировать это правило.');
+  return tr('Некоторые параметры этого правила доступны только для просмотра.');
 }
 function mailRulesMarkup() {
   return `<div data-rules-intro><h3 class="settings-section-title">${tr('Правила входящей почты')}</h3>
@@ -103,7 +103,7 @@ function setupMailRules(panel) {
     }
     if (rule.owaMarkRead) {
       editor.innerHTML = heading + `<label class="checkbox"><input type="checkbox" name="ruleMarkRead" ${rule.markRead ? 'checked' : ''}>${tr('Отмечать как прочитанное')}</label>
-        <p class="form-note">${tr('В этом режиме другие изменения правила доступны в браузерном OWA.')}</p>${describeMailRule(rule, folders)}`;
+        <p class="form-note">${tr('Для этого правила можно изменить только отметку о прочтении.')}</p>${describeMailRule(rule, folders)}`;
       return;
     }
     const captions = { conditions: 'Письмо должно отвечать всем условиям', actions: 'Применяются все выбранные действия', exceptions: 'Достаточно одного исключения' };

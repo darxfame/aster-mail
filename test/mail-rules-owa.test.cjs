@@ -49,7 +49,7 @@ test('OWA updates only the read flag, refuses stale versions and protects Outloo
   assert.equal(rules[0].DeleteMessage, true);
   await assert.rejects(client.changeMailRule(update), /Правило изменилось/);
   const [fresh] = (await client.mailRules()).items;
-  await assert.rejects(client.changeMailRule({ ...update, revision: fresh.revision, changes: { name: 'Other' } }), /браузерном OWA/);
+  await assert.rejects(client.changeMailRule({ ...update, revision: fresh.revision, changes: { name: 'Other' } }), /только отметку о прочтении/);
   assert.equal(calls.filter(call => call.action === 'SetInboxRule').length, 1);
   const protectedMailbox = fixture({ outlookRuleBlobExists: true });
   assert.equal((await protectedMailbox.client.mailRules()).items[0].editable, false);

@@ -15,7 +15,20 @@ async function read(client, { email, offset = 0 }, guard) {
   const nextOffset = page.nextOffset ?? offset + candidates.length;
   if (!Number.isSafeInteger(nextOffset) || nextOffset < offset || page.more && (!candidates.length || nextOffset <= offset)) throw new Error(tr('Поиск переписки не продвинулся. Обновите карточку.'));
   let items = [];
-  if (ids.length) {
+  if (ids.length && client.owaOnly) {
+    // Search results can omit recipients. Request only the fields needed to verify each match.
+    const fields = ['Subject', 'ParentFolderId', 'DateTimeReceived', 'DateTimeSent', 'IsDraft', 'From', 'ToRecipients', 'CcRecipients'];
+    const result = await client.call('GetItem', P.getItemFields(ids, fields));
+    guard();
+    const found = new Map(P.walk(result, value => ids.includes(value.ItemId?.Id)).map(value => [value.ItemId.Id, value]));
+    if (found.size !== ids.length) throw new Error(tr('Некоторые письма истории недоступны. Обновите переписку.'));
+    items = ids.map(id => {
+      const value = found.get(id);
+      return H.summary({ id, changeKey: value.ItemId.ChangeKey, parentId: value.ParentFolderId?.Id, subject: value.Subject,
+        date: T.exchange(value.DateTimeReceived || value.DateTimeSent), isDraft: value.IsDraft !== false && value.IsDraft !== 'false',
+        from: P.address(value.From), to: (value.ToRecipients || []).map(P.address), cc: (value.CcRecipients || []).map(P.address) }, address);
+    }).filter(Boolean);
+  } else if (ids.length) {
     // AQS string matching is not exact; verify full From/To/Cc metadata with GetItem.
     // https://learn.microsoft.com/en-us/exchange/client-developer/exchange-web-services/how-to-perform-an-aqs-search-by-using-ews-in-exchange
     const fields = ['item:Subject', 'item:ParentFolderId', 'item:DateTimeReceived', 'item:DateTimeSent', 'item:IsDraft', 'message:From', 'message:ToRecipients', 'message:CcRecipients'];

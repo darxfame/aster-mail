@@ -48,14 +48,18 @@ async function search(client, query) {
     return normalizePeople(data.Body);
   } catch (error) {
     const unsupported = ['ErrorInvalidRequest', 'ErrorInvalidOperation', 'ErrorNotSupported', 'ErrorInvalidServerVersion', 'ErrorInvalidDistinguishedFolderId', 'OWADirectoryFormatUnsupported'].includes(error.code) || [404, 405, 501].includes(error.status);
-    if (!unsupported || error.connectionError || client.authRejected) throw Object.assign(new Error(`${tr('Не удалось выполнить поиск в справочнике OWA:')} ${error.message}`), { connectionError: error.connectionError === true });
+    if (!unsupported || error.connectionError || client.authRejected) throw error;
     owaError = error;
   }
-  if (client.owaOnly) throw new Error(`${tr('Поиск в справочнике недоступен:')} OWA: ${owaError.message}`);
+  if (client.owaOnly) throw new Error(tr('Справочник недоступен. Можно ввести адрес вручную.'), { cause: owaError });
   // Read-only compatibility fallback, only for an explicitly unsupported OWA operation.
   try {
     const data = await client.ews('ResolveNames', P.soap(`<m:ResolveNames ReturnFullContactData="true" SearchScope="ActiveDirectoryContacts" ContactDataShape="Default"><m:UnresolvedEntry>${P.escapeXML(query.trim())}</m:UnresolvedEntry></m:ResolveNames>`));
     return { ...normalize(data), provider: 'ews' };
-  } catch (error) { throw new Error(`${tr('Поиск в справочнике недоступен:')} OWA: ${owaError.message}; EWS ResolveNames: ${error.message}`); }
+  } catch (error) {
+    throw Object.assign(new Error(tr('Справочник недоступен. Можно ввести адрес вручную.'), { cause: error }), {
+      code: error.code, status: error.status, connectionError: error.connectionError === true,
+    });
+  }
 }
 module.exports = { search, normalize, normalizePeople };

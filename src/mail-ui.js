@@ -541,7 +541,7 @@ async function openContactCard(person, lookup = false) {
       return;
     }
     update(base, tr('Дополнительные сведения в справочнике не найдены.'));
-  } catch (error) { update(base, `${tr("Справочник недоступен:")} ${errorText(error)}`); }
+  } catch { update(base, tr('Не удалось обновить сведения из справочника.')); }
 }
 
 // Each result group has its own paging and error state; mail-only actions stay mail-only.

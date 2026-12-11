@@ -52,8 +52,11 @@ class MailReminders {
 async function subjects(client, entries) {
   if (!entries.length) return [];
   const ids = R.normalize(entries).map(entry => entry.id);
-  const result = await client.ews('GetItem', P.soap(`<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:AdditionalProperties><t:FieldURI FieldURI="item:Subject"/></t:AdditionalProperties></m:ItemShape><m:ItemIds>${ids.map(id => `<t:ItemId Id="${P.escapeXML(id)}"/>`).join('')}</m:ItemIds></m:GetItem>`));
-  const values = P.walk(result, value => value.ItemId?.['@_Id']).filter(value => ids.includes(value.ItemId['@_Id'])).map(value => ({ id: value.ItemId['@_Id'], subject: String(value.Subject || '').slice(0, 1000) }));
+  const result = client.owaOnly
+    ? await client.call('GetItem', P.getItemFields(ids, ['Subject']))
+    : await client.ews('GetItem', P.soap(`<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:AdditionalProperties><t:FieldURI FieldURI="item:Subject"/></t:AdditionalProperties></m:ItemShape><m:ItemIds>${ids.map(id => `<t:ItemId Id="${P.escapeXML(id)}"/>`).join('')}</m:ItemIds></m:GetItem>`));
+  const itemId = value => value.ItemId?.[client.owaOnly ? 'Id' : '@_Id'];
+  const values = P.walk(result, value => ids.includes(itemId(value))).map(value => ({ id: itemId(value), subject: String(value.Subject || '').slice(0, 1000) }));
   if (ids.some(id => !values.some(value => value.id === id))) throw new Error(tr('Некоторые письма напоминаний недоступны. Напоминания можно удалить из списка.'));
   return values;
 }

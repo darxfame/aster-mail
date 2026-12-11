@@ -65,7 +65,7 @@ app.whenReady().then(async () => {
       requests.length = 0;
       api = async operation => {
         requests.push(operation);
-        if (operation === 'eventDetails') return { ...fixtureMeeting, title: 'Fictional meeting', isOrganizer: false, recurring: true, attachments: [], html: '' };
+        if (operation === 'eventDetails') return { ...fixtureMeeting, title: 'Fictional meeting', response: 'NoResponseReceived', isOrganizer: false, recurring: true, attachments: [], html: '' };
         if (operation === 'eventConflicts') return { kind: 'unknown', start: fixtureMeeting.start, end: fixtureMeeting.end };
         throw new Error('Unexpected request while opening the meeting');
       };
@@ -83,6 +83,29 @@ app.whenReady().then(async () => {
       ['meeting-local-reminders', 'meeting-edit', 'meeting-reply', 'meeting-reply-all', 'meeting-forward', 'meeting-delete']);
     assert.equal(await js('document.querySelectorAll("#event-rsvp, #meeting-conflicts, #meeting-scope").length'), 3);
     assert.deepEqual(await js(cardGeometry), ewsSize, 'OWA and EWS use the same meeting dialog size');
+    await js(`window.pendingMeetingApi = api; api = async (operation, data) => {
+      const result = await pendingMeetingApi(operation, data);
+      return operation === 'eventDetails' ? { ...result, response: 'Accept' } : result;
+    }; requests.length = 0; openMeeting(fixtureMeeting)`);
+    assert.deepEqual(await js('requests'), ['eventDetails'], 'An accepted invitation does not request availability');
+    assert.equal(await js('Boolean(document.querySelector(".meeting-conflicts"))'), false);
+    await js(`window.fixtureResponse = ''; window.fixtureCalendarType = 'Occurrence'; api = async (operation, data) => {
+      const result = await pendingMeetingApi(operation, data);
+      return operation === 'eventDetails' ? { ...result, response: fixtureResponse, calendarType: fixtureCalendarType } : result;
+    }; requests.length = 0; openMeeting({ ...fixtureMeeting, response: 'Accept' })`);
+    assert.deepEqual(await js('requests'), ['eventDetails'], 'Partial details must not erase a known acceptance');
+    assert.equal(await js('$(".meeting-card-header .meeting-status").textContent'), await js('tr("Принято")'));
+    await js(`fixtureResponse = 'Unknown'; requests.length = 0; openMeeting({ ...fixtureMeeting, response: 'Accept' })`);
+    assert.deepEqual(await js('requests'), ['eventDetails'], 'Unknown must not be interpreted as no reply');
+    assert.equal(await js('$(".meeting-card-header .meeting-status").textContent'), await js('tr("Принято")'));
+    await js(`fixtureResponse = 'NoResponseReceived'; requests.length = 0; openMeeting({ ...fixtureMeeting, response: 'Accept' })`);
+    assert.deepEqual(await js('requests'), ['eventDetails', 'eventConflicts'], 'An explicit fresh response state takes precedence');
+    await js(`fixtureCalendarType = 'RecurringMaster'; requests.length = 0; openMeeting(fixtureMeeting)`);
+    assert.deepEqual(await js('requests'), ['eventDetails'], 'A recurring series does not request availability');
+    assert.equal(await js('Boolean(document.querySelector(".meeting-conflicts"))'), false);
+    await js(`fixtureCalendarType = 'Single'; requests.length = 0; openMeeting({ ...fixtureMeeting, calendarType: 'RecurringMaster' })`);
+    assert.deepEqual(await js('requests'), ['eventDetails'], 'A series from search stays ineligible when the detail defaults to Single');
+    await js('api = pendingMeetingApi; openMeeting(fixtureMeeting)');
     window.setContentSize(1280, 900);
     const participantsHeight = body => js(`(() => {
       activeMeeting.attendees = Array.from({ length: 60 }, (_, i) => ({ name: 'Participant ' + i }));
@@ -128,6 +151,30 @@ app.whenReady().then(async () => {
     assert.deepEqual(await js('requests'), [{ operation: 'eventConflicts', data: interval }]);
     assert.equal(await js('document.querySelector(".meeting-banner .conflict-free strong").textContent === tr("Слот свободен")'), true);
     assert.equal(await js('document.querySelector(".meeting-banner [data-action=rsvp]") === null'), true);
+    await js(`(() => {
+      state.selected.meeting = { id: 'linked-invitation', ...${JSON.stringify(interval)} };
+      requests.length = 0;
+      api = async operation => {
+        if (operation === 'personPhoto') return null;
+        requests.push(operation);
+        if (fixtureResponse === null) throw new Error('Calendar temporarily unavailable');
+        return { ...state.selected.meeting, response: fixtureResponse, changeKey: 'fixture' };
+      };
+      fixtureResponse = 'Accept';
+      return loadReaderMeeting(state.selected, () => true);
+    })()`);
+    assert.deepEqual(await js('requests'), ['eventDetails']);
+    assert.equal(await js('Boolean(document.querySelector(".meeting-banner .rsvp-answered"))'), true);
+    assert.equal(await js('Boolean(document.querySelector(".meeting-banner .meeting-conflicts"))'), false);
+    await js(`fixtureResponse = ''; requests.length = 0; loadReaderMeeting(state.selected, () => true)`);
+    assert.deepEqual(await js('requests'), ['eventDetails']);
+    assert.equal(await js('Boolean(document.querySelector(".meeting-banner .rsvp-answered"))'), true);
+    await js(`fixtureResponse = 'Unknown'; requests.length = 0; loadReaderMeeting(state.selected, () => true)`);
+    assert.deepEqual(await js('requests'), ['eventDetails']);
+    assert.equal(await js('Boolean(document.querySelector(".meeting-banner .rsvp-answered"))'), true);
+    await js(`fixtureResponse = null; requests.length = 0; loadReaderMeeting(state.selected, () => true)`);
+    assert.deepEqual(await js('requests'), ['eventDetails']);
+    assert.equal(await js('Boolean(document.querySelector(".meeting-banner .rsvp-answered"))'), true);
     console.log('PASS: meeting previews, responsive dialog, participant scrolling with and without a description, and conflicts for an unlinked invitation.');
   } finally {
     window?.destroy();

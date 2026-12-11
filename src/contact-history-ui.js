@@ -1,5 +1,5 @@
 function contactHistoryBody() {
-  return `<section class="contact-history" aria-label="${tr('История переписки')}"><h3>${tr('История переписки')}</h3><p class="form-note">${tr('Письма этого ящика с точным email контакта в отправителе, «Кому» или «Копии». Скрытая копия и другие адреса контакта не учитываются. Просмотр ограничен 200 результатами серверного поиска; полнота зависит от индекса.')}</p><div class="contact-history-items"></div><p class="form-note" role="status"></p><p class="form-error" role="alert"></p><div class="contact-history-actions"><button type="button" class="secondary" data-history-refresh>${tr('Обновить переписку')}</button></div></section>`;
+  return `<section class="contact-history" aria-label="${tr('История переписки')}"><h3>${tr('История переписки')}</h3><div class="contact-history-items"></div><p class="form-note" role="status"></p><p class="form-error" role="alert"></p><div class="contact-history-actions"><button type="button" class="secondary" data-history-refresh>${tr('Обновить переписку')}</button></div></section>`;
 }
 function mountContactHistory(context) {
   const section = document.querySelector('#modal .contact-history');
@@ -9,7 +9,7 @@ function mountContactHistory(context) {
   const dialog = $('#modal');
   let email;
   try { email = window.asterContactHistory.email(context.person.email); }
-  catch (failure) { error.textContent = errorText(failure); refresh.disabled = true; return; }
+  catch { status.textContent = tr('У контакта нет действительного адреса почты.'); refresh.hidden = true; return; }
   const demo = state.demo;
   const current = () => section.isConnected && currentContactCard() === context && state.demo === demo;
   let items = [], offset = 0, hasMore = false, sequence = 0, opening = 0, loading = false;
@@ -44,7 +44,7 @@ function mountContactHistory(context) {
       offset = page.nextOffset; hasMore = page.more && offset > requestedOffset;
       render(added, append);
       status.textContent = items.length ? `${tr('Показано писем:')} ${items.length}. ${page.limited ? tr('Достигнут лимит просмотра. Уточните запрос в общем поиске писем.') : ''}` : tr('Совпадений в просмотренных результатах не найдено.');
-    } catch (failure) { if (current() && request === sequence) { error.textContent = errorText(failure); status.textContent = items.length ? `${tr('Показано писем:')} ${items.length}` : ''; } }
+    } catch { if (current() && request === sequence) { error.textContent = tr('Не удалось загрузить переписку.'); status.textContent = items.length ? `${tr('Показано писем:')} ${items.length}` : ''; } }
     finally { loading = false; if (current() && request === sequence) { refresh.disabled = false; section.removeAttribute('aria-busy'); } }
   }
   refresh.addEventListener('click', () => { void load(); });
@@ -63,7 +63,7 @@ function mountContactHistory(context) {
         if (account !== state.account || demo !== state.demo || generation + 1 !== state.generation || modalVersion !== modalSequence || messageVersion !== messageOpenSequence || $('#modal').open || !$('#reader')) return;
         if (!state.messages.some(message => message.id === id)) state.messages.push(original);
         await openMessage(id, state.generation, { markRead: false });
-      } catch (failure) { if (current() && request === opening) error.textContent = errorText(failure); }
+      } catch { if (current() && request === opening) error.textContent = tr('Не удалось открыть письмо'); }
       finally { if (button.isConnected) button.disabled = false; }
     })();
   });

@@ -63,8 +63,8 @@ const ruleAddresses = rule => array(rule.Conditions?.FromAddresses?.Address);
 const internalDisplayName = address => address.Name || tr('Внутренний отправитель Exchange');
 const protectedMessages = {
   outlook: 'В ящике есть клиентские правила Outlook. Редактируйте правила через OWA или Outlook, чтобы сохранить их.',
-  server: 'Exchange сообщает, что правило повреждено или недоступно через EWS. Проверьте его в OWA или Outlook.',
-  unsupported: 'В этом правиле есть условия или действия, которые Aster пока не редактирует. Откройте правило в OWA или Outlook.',
+  server: 'Exchange не разрешает редактировать это правило.',
+  unsupported: 'Некоторые параметры этого правила доступны только для просмотра.',
 };
 function describe(value) {
   if (!value || typeof value !== 'object') return [];
@@ -188,7 +188,7 @@ async function owaEdits(client, input) {
 async function readOwaRules(client) {
   const data = await client.call('GetInboxRule', owaRuleRequest('GetInboxRule'), { headerBody: true, actionName: 'GetInboxRuleAction' });
   const lists = P.walk(data.Body, value => [value.InboxRules, value.InboxRule, value.Rules, value.Output].some(Array.isArray));
-  const unsupported = () => new Error(tr('OWA вернул неподдерживаемый список правил. Откройте правила в браузере.'));
+  const unsupported = () => new Error(tr('Не удалось загрузить правила из Exchange.'));
   if (owaRuleFailed(data) || lists.length !== 1) throw unsupported();
   const rawRules = [lists[0].InboxRules, lists[0].InboxRule, lists[0].Rules, lists[0].Output].find(Array.isArray);
   const outlookRuleBlobExists = P.walk(data.Body, value => bool(value.OutlookRuleBlobExists)).length > 0;
@@ -250,7 +250,7 @@ async function writeOwaRule(client, action, fields, verify) {
   }
 }
 async function createOwaRule(client, data) {
-  if (data.enabled === false) throw new Error(tr('Эти условия или действия можно настроить в браузерном OWA.'));
+  if (data.enabled === false) throw new Error(tr('Создайте включённое правило. Его можно выключить после сохранения.'));
   const input = Object.fromEntries(allowedChanges.filter(key => key !== 'priority' && Object.hasOwn(data, key)).map(key => [key, data[key]]));
   createSOAP(input, 0);
   const { rules, outlookRuleBlobExists } = await readOwaRules(client);
@@ -272,13 +272,13 @@ async function prepareOwaChange(client, data) {
   const { rules } = await readOwaRules(client);
   const current = rules.find(({ item }) => item.id === data.id);
   if (!current || current.item.revision !== data.revision) throw new Error(tr('Правило изменилось. Загрузите список заново.'));
-  if (!current.item.editable) throw new Error(tr('В этом режиме другие изменения правила доступны в браузерном OWA.'));
+  if (!current.item.editable) throw new Error(tr('Правила доступны для просмотра.'));
   if (data.action === 'delete') {
-    if (current.item.owaMarkRead) throw new Error(tr('В этом режиме другие изменения правила доступны в браузерном OWA.'));
+    if (current.item.owaMarkRead) throw new Error(tr('Для этого правила можно изменить только отметку о прочтении.'));
     return { rule: current.item, identity: current.identity };
   }
   const changes = Object.fromEntries(Object.entries(data.changes).filter(([field, value]) => value !== current.item[field]));
-  if (current.item.owaMarkRead && Object.keys(changes).some(field => !['markRead', 'enabled'].includes(field))) throw new Error(tr('В этом режиме другие изменения правила доступны в браузерном OWA.'));
+  if (current.item.owaMarkRead && Object.keys(changes).some(field => !['markRead', 'enabled'].includes(field))) throw new Error(tr('Для этого правила можно изменить только отметку о прочтении.'));
   const rule = { ...current.item, ...changes };
   if (!rule.owaMarkRead) createSOAP(rule, rule.priority);
   const { enabled, ...fields } = changes;

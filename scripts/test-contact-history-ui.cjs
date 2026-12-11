@@ -35,6 +35,7 @@ app.whenReady().then(async () => {
     assert.equal(await js('currentContactCard().person.email===colleagues()[0].email'), true);
     assert.equal(await js('document.querySelector("[data-action=pin-card-contact]").disabled'), true, 'A pinned colleague is already in colleagues');
     assert.equal(await js('Boolean(document.querySelector(".contact-history-message"))'), true);
+    assert.equal(await js('Boolean($(".contact-history > p.form-note:not([role])"))'), false);
     await js(`document.querySelector('[data-action=refresh-card-contact]').click()`);
     await waitFor('document.querySelector("[data-contact-field=status]").textContent.includes("Сведения из справочника")');
     await js(`document.querySelector('[data-history-refresh]').click()`);
@@ -102,7 +103,8 @@ app.whenReady().then(async () => {
     await js(`document.querySelector('[data-history-id=history-0]').click()`); await waitFor('state.selected?.id==="history-0"');
     assert.equal(await js('state.selected.read'), false, 'Opening a related original must not mark read');
     await js(`openContactCard({name:'No SMTP',email:''})`);
-    assert.match(await js('document.querySelector(".contact-history [role=alert]").textContent'), /SMTP/);
+    assert.equal(await js('$(".contact-history [role=status]").textContent'), 'У контакта нет действительного адреса почты.');
+    assert.equal(await js('$("[data-history-refresh]").hidden'), true);
     await js(`document.querySelector('#modal').close();state.demo=false;state.account={sessionId:'fixture-alice'};window.pendingHistory=[];api=async(operation)=>{if(operation==='contactHistory')return new Promise(resolve=>pendingHistory.push(resolve));return {items:[]};};openContactCard({name:'First',email:'one@example.com'})`);
     await waitFor('pendingHistory.length===1');
     await js(`document.querySelector('#modal').close();openContactCard({name:'Second',email:'two@example.com'});pendingHistory[0]({items:[{id:'late',subject:'Wrong person',date:new Date().toISOString(),from:{name:'Wrong',email:'one@example.com'},role:'from'}],nextOffset:50,more:false,checked:1})`);
@@ -111,14 +113,14 @@ app.whenReady().then(async () => {
     await js(`api=async()=>{throw Object.assign(new Error('Access denied'),{userFacing:true});};pendingHistory[1]({items:[{id:'second',subject:'<img src=x onerror=alert(1)>',date:new Date().toISOString(),from:{name:'Second',email:'two@example.com'},role:'to'}],nextOffset:50,more:true,checked:1})`);
     await waitFor('Boolean(document.querySelector("[data-history-id=second]"))');
     assert.equal(await js('Boolean(document.querySelector(".contact-history img"))'), false);
-    await waitFor('document.querySelector(".contact-history [role=alert]").textContent.includes("Access denied")');
+    await waitFor('document.querySelector(".contact-history [role=alert]").textContent==="Не удалось загрузить переписку."');
     assert.equal(await js('document.querySelectorAll(".contact-history-message").length'), 1);
     await js(`api=async(operation)=>{if(operation==='message')return new Promise(resolve=>{window.finishOriginal=resolve;});return {items:[]};};document.querySelector('[data-history-id=second]').click()`); await waitFor('Boolean(window.finishOriginal)');
     await js(`document.querySelector('#modal').close();modal('Other','','<p id="keep-dialog">Keep me</p>');finishOriginal({id:'second'})`);
     assert.equal(await js('Boolean(document.querySelector("#keep-dialog")) && document.querySelector("#modal").open'), true);
-    await js(`document.querySelector('#modal').close();api=async(operation)=>{if(operation==='contactHistory')throw Object.assign(new Error('History unavailable'),{userFacing:true});return {items:[{email:'two@example.com',name:'Second',company:'Exact company',phone:'123'}]};};openContactCard({name:'Second',email:'two@example.com'},true)`);
+    await js(`document.querySelector('#modal').close();api=async(operation)=>{if(operation==='contactHistory')throw Object.assign(new Error('Эта операция требует EWS. Продолжите в браузерном OWA.'),{userFacing:true});return {items:[{email:'two@example.com',name:'Second',company:'Exact company',phone:'123'}]};};openContactCard({name:'Second',email:'two@example.com'},true)`);
     await waitFor('document.querySelector("[data-contact-field=company]").textContent==="Exact company"');
-    assert.match(await js('document.querySelector(".contact-history [role=alert]").textContent'), /History unavailable/);
+    assert.equal(await js('document.querySelector(".contact-history [role=alert]").textContent'), 'Не удалось загрузить переписку.');
     assert.equal(await js('document.querySelector("[data-action=write-card-contact]").disabled'), false);
     await js(`document.querySelector('#modal').close();state.demo=true;state.account=null;applyLanguage('en');document.body.classList.add('dark');openContactCard({name:'Anna',email:'anna@example.com'})`);
     await waitFor('Boolean(document.querySelector(".contact-history-message"))');

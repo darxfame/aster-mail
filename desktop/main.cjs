@@ -1190,7 +1190,7 @@ app.whenReady().then(async () => {
         if (operation === 'refreshWaitingReplies') {
           const page = await activeClient.messages({ folder: 'inbox', offset: 0, refresh: true });
           if (client !== activeClient) throw new Error(tr('Сессия аккаунта завершена'));
-          await waiting.scan(page.items);
+          await waiting.scan(page.items, { refresh: true });
         }
         const value = await waiting.list();
         if (client !== activeClient) throw new Error(tr('Сессия аккаунта завершена'));

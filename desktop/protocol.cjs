@@ -37,6 +37,12 @@ function getItems(refs) {
     ItemIds: refs.map(item), ShapeName: 'ItemNormalizedBody',
   }, 'V2017_08_18');
 }
+function getItemFields(ids, fields) {
+  return request('GetItem', {
+    ItemShape: typed('ItemResponseShape', { BaseShape: 'IdOnly', AdditionalProperties: fields.map(property) }),
+    ItemIds: ids.map(id => item({ id })),
+  }, 'V2017_08_18');
+}
 function update(ref, field, value) {
   if (!['IsRead', 'Flag', 'Importance'].includes(field)) throw new Error('Unsupported message update');
   if (field === 'Importance' ? !['High', 'Normal'].includes(value) : typeof value !== 'boolean') throw new Error('Invalid message value');
@@ -175,4 +181,4 @@ function eventSOAP(data) {
 }
 const normalizeServer = require('../src/server.js').normalize;
 
-module.exports = { contact, typed, folder, synchronizationFolders, item, target, property, request, paging, findItems, getItems, update, importanceSOAP, walk, checkJSON, address, message, meetingTimeProposal, decodeHTMLAttribute, escapeXML, soap, parseSOAP, signatureFromConfiguration, signatureFromOwa, emails, sendSOAP, newEventValues, eventSOAP, normalizeServer, mailPreview };
+module.exports = { contact, typed, folder, synchronizationFolders, item, target, property, request, paging, findItems, getItems, getItemFields, update, importanceSOAP, walk, checkJSON, address, message, meetingTimeProposal, decodeHTMLAttribute, escapeXML, soap, parseSOAP, signatureFromConfiguration, signatureFromOwa, emails, sendSOAP, newEventValues, eventSOAP, normalizeServer, mailPreview };

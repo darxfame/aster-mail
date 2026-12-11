@@ -18,6 +18,8 @@ app.whenReady().then(async () => {
     let posts = 0;
     let attachmentReads = 0;
     let ewsRequests = 0;
+    let sentIdentityReads = 0;
+    let humanReplyReads = 0;
     let createdMeeting;
     let autoReply = { AutoReplyState: 0, ExternalAudience: 0, InternalMessage: '<p>Automatic reply</p>', ExternalMessage: '' };
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=', 'base64');
@@ -184,8 +186,53 @@ app.whenReady().then(async () => {
               Attachments: [{ AttachmentId: { Id: 'picture+/' }, ContentId: 'picture', Size: png.length, ContentType: 'image/png' }],
             }] } });
           }
+        } else if (action === 'GetFolder') {
+          let data = '';
+          for await (const chunk of request) data += chunk;
+          const { Body } = JSON.parse(data);
+          if (Body.FolderIds?.[0]?.Id === 'sentitems') {
+            if (Body.FolderShape.BaseShape === 'IdOnly') sentIdentityReads++;
+            text = JSON.stringify({ Body: { Folders: [{ FolderId: { Id: 'fictional-sent-folder' }, DisplayName: 'Fictional sent' }] } });
+          } else text = JSON.stringify({ Body: { ResponseCode: 'NoError' } });
+        } else if (action === 'ExecuteSearch') {
+          let data = '';
+          for await (const chunk of request) data += chunk;
+          const { Body } = JSON.parse(data);
+          assert.equal(Body.Query, '(from:"contact@example.test" OR to:"contact@example.test" OR cc:"contact@example.test")');
+          text = JSON.stringify({ Body: { SearchResults: { Items: [{ ItemId: { Id: 'history-mail' } }] } } });
         } else if (action === 'GetItem') {
-          text = JSON.stringify({ Body: { Items: [{ ItemId: { Id: 'mail', ChangeKey: 'key' }, Subject: 'Fictional picture',
+          let items;
+          if (!request.headers['x-owa-urlpostdata']) {
+            let data = '';
+            for await (const chunk of request) data += chunk;
+            const { Body } = JSON.parse(data);
+            if (Body.ItemIds[0].Id === 'history-mail') {
+              assert.equal(Body.ItemShape.BaseShape, 'IdOnly');
+              const fields = Body.ItemShape.AdditionalProperties.map(field => field.FieldURI);
+              items = [{ ItemId: { Id: 'history-mail', ChangeKey: 'fresh' }, Subject: 'Fictional correspondence' }];
+              if (fields.length !== 1) {
+                assert.ok(fields.includes('CcRecipients'));
+                Object.assign(items[0], { IsDraft: false, CcRecipients: [{ EmailAddress: 'contact@example.test' }] });
+              } else assert.deepEqual(fields, ['Subject']);
+            } else if (['sent-source', 'automatic-response', 'human-response'].includes(Body.ItemIds[0].Id)) {
+              const fields = Body.ItemShape.AdditionalProperties.map(field => field.FieldURI);
+              assert.equal(Body.ItemShape.BaseShape, 'IdOnly');
+              assert.ok(fields.includes('InternetMessageHeaders') && fields.includes('References') && fields.includes('IsFromMe'));
+              assert.ok(['Body', 'MimeContent', 'Attachments'].every(field => !fields.includes(field)));
+              items = Body.ItemIds.map(({ Id }) => ({
+                ItemId: { Id }, Subject: 'Fictional follow-up', ItemClass: 'IPM.Note', IsDraft: false,
+                ...(Id === 'human-response' && ++humanReplyReads === 1 ? {} : { IsFromMe: Id === 'sent-source' }),
+                ...(Id === 'sent-source' ? {
+                  ParentFolderId: { Id: 'fictional-sent-folder' }, InternetMessageId: '<sent@example.test>', DateTimeSent: '2026-10-29T10:00:00Z',
+                } : {
+                  DateTimeReceived: '2026-10-29T11:00:00Z',
+                  InternetMessageHeaders: [{ HeaderName: 'References', Value: '<sent@example.test>' },
+                    ...(Id === 'automatic-response' ? [{ HeaderName: 'Auto-Submitted', Value: 'auto-replied' }] : [])],
+                }),
+              }));
+            }
+          }
+          text = JSON.stringify({ Body: { Items: items || [{ ItemId: { Id: 'mail', ChangeKey: 'key' }, Subject: 'Fictional picture',
             Body: { BodyType: 'HTML', Value: '<img src="cid:picture"><img src="/owa/service.svc/s/GetFileAttachment?id=picture%2B%2F&amp;X-OWA-CANARY=stale">' },
             Attachments: [{ AttachmentId: { Id: 'picture+/' }, ContentId: 'picture', Size: png.length, ContentType: 'application/octet-stream' }] }] } });
         } else text = JSON.stringify({ Body: { ResponseCode: 'NoError' } });
@@ -250,6 +297,29 @@ app.whenReady().then(async () => {
     assert.equal(await owa.send({ to: 'recipient@example.test', subject: 'With file', body: 'Test',
       attachments: [{ name: 'test.txt', content: 'eA==' }] }), true);
     assert.equal(await owa.createContact({ name: 'Fictional contact', email: 'contact@example.test' }), true);
+    const history = require(path.join(hostRoot, 'desktop/contact-history.cjs'));
+    const historyPage = await history.read(owa, { email: 'contact@example.test' }, () => {});
+    assert.deepEqual(historyPage.items.map(item => [item.id, item.subject, item.role]),
+      [['history-mail', 'Fictional correspondence', 'cc']]);
+    const { subjects } = require(path.join(hostRoot, 'desktop/mail-reminders.cjs'));
+    const due = '2099-01-02T10:00:00Z';
+    assert.deepEqual(await subjects(owa, [{ id: 'history-mail', token: 'fictional', due, notifiedAt: null }]),
+      [{ id: 'history-mail', subject: 'Fictional correspondence' }]);
+    const { WaitingReplies } = require(path.join(hostRoot, 'desktop/waiting-replies.cjs'));
+    const store = { data: {}, async save(patch) { Object.assign(this.data, patch); } };
+    const waiting = new WaitingReplies(owa, store, () => {});
+    await waiting.track({ id: 'sent-source', due });
+    assert.equal(sentIdentityReads, 1);
+    const inboxPage = [{ id: 'automatic-response' }, { id: 'human-response' }];
+    await waiting.scan(inboxPage);
+    assert.equal(waiting.checkedAt, null);
+    assert.equal(waiting.entries()[0].replyId, null);
+    assert.ok(waiting.error);
+    await waiting.scan(inboxPage);
+    assert.equal(humanReplyReads, 2);
+    const [tracked] = (await waiting.list()).entries;
+    assert.equal(tracked.subject, 'Fictional follow-up');
+    assert.equal(tracked.replyId, 'human-response');
     assert.equal(await owa.folderOperation({ action: 'create', folder: 'msgfolderroot', name: 'Fictional folder' }), true);
     const replies = require(path.join(hostRoot, 'desktop/auto-replies.cjs'));
     const reply = await replies.read(owa);
@@ -285,10 +355,10 @@ app.whenReady().then(async () => {
     assert.equal(conflicts.kind, 'free', 'FindItem confirms completeness when GetCalendarView omits it');
     assert.equal((await owa.eventImage({ id: 'picture+/', ref: event.ref })).dataURL, images.images['cid:picture']);
     assert.equal((await owa.contentImages({ kind: 'event', ref: event.ref })).images['cid:picture'], images.images['cid:picture']);
-    await assert.rejects(owa.ews('GetInboxRules', ''), /EWS/);
+    await assert.rejects(owa.ews('GetInboxRules', ''), { code: 'ErrorNotSupported' });
     assert.equal(ewsRequests, ewsBeforeOwa);
     assert.equal(posts, 3);
-    console.log('PASS: native OWA-only mail with attachments, folders, contacts, automatic replies, rules, signature, calendar and images');
+    console.log('PASS: native OWA-only mail, calendar, contacts, correspondence, reminders and reply tracking with no EWS requests');
     await accountSession.closeAllConnections();
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }

@@ -3,12 +3,8 @@
   const english = {
     "Раздел OWA недоступен.": "The OWA section is unavailable.",
     "Открыть правила в OWA": "Open rules in Outlook on the web",
-    "Открыть автоответы в OWA": "Open automatic replies in Outlook on the web",
-    "Открыть контакты в OWA": "Open contacts in Outlook on the web",
-    "Открыть в OWA": "Open in Outlook on the web",
-    "В режиме без EWS настройте автоответы в браузерном OWA.": "In OWA-only mode, configure automatic replies in Outlook on the web.",
-    "В этом режиме другие изменения правила доступны в браузерном OWA.": "For other rule changes in this mode, use Outlook on the web.",
-    "Эти условия или действия можно настроить в браузерном OWA.": "Configure these conditions or actions in Outlook on the web.",
+    "Для этого правила можно изменить только отметку о прочтении.": "Only the mark-as-read action is editable for this rule.",
+    "Создайте включённое правило. Его можно выключить после сохранения.": "Create the rule enabled. You can turn it off after saving.",
     "Папка назначения не найдена. Обновите список папок.": "Destination folder not found. Refresh the folder list.",
     "OWA отклонил изменение правила.": "Outlook on the web rejected the rule change.",
     "OWA не подтвердил изменение правила.": "Outlook on the web did not confirm the rule change.",
@@ -17,13 +13,10 @@
     "Изображения по HTTPS загружаются автоматически. При запрете остаются доступны изображения с сервера OWA и из списка разрешённых доменов. Указывайте один домен на строку. Запрет домена действует и для поддоменов.": "HTTPS images load automatically. When blocking is enabled, images from the OWA server and allowed domains still load. Enter one domain per line. Blocking a domain also blocks its subdomains.",
     "Использовать EWS для совместимости": "Use EWS for compatibility",
     "Изменить режим подключения…": "Change connection mode…",
-    "Эта операция требует EWS. Продолжите в браузерном OWA.": "This operation requires EWS. Continue in Outlook on the web.",
-    "Ответы и пересылка приглашений требуют EWS. Продолжите в браузерном OWA.": "Replying to or forwarding invitations requires EWS. Continue in Outlook on the web.",
-    "В режиме без EWS изменяйте правила в браузерном OWA.": "In OWA-only mode, edit rules in Outlook on the web.",
-    "OWA вернул неподдерживаемый список правил. Откройте правила в браузере.": "OWA returned an unsupported rules list. Open the rules in Outlook on the web.",
+    "Действие недоступно при текущем подключении.": "This action is unavailable with the current connection.",
+    "Правила доступны для просмотра.": "Rules are available for viewing.",
+    "Не удалось загрузить правила из Exchange.": "Could not load rules from Exchange.",
     "Подпись из OWA не загрузилась.": "The OWA signature could not be loaded.",
-    "Изображения в подписи доступны при отправке через EWS или браузерный OWA.": "Signature images are available when sending through EWS or Outlook on the web.",
-    "Для отправки письма с вложениями откройте браузерный OWA или подключитесь с EWS.": "To send mail with attachments, open Outlook on the web or connect with EWS.",
     "Копировать": "Copy",
     "Очистить корзину": "Empty trash",
     "Очистить корзину…": "Empty trash…",
@@ -222,7 +215,8 @@
     "Поиск переписки не продвинулся. Обновите карточку.": "The correspondence search did not advance. Refresh the contact card.",
     "Некоторые письма истории недоступны. Обновите переписку.": "Some correspondence messages are unavailable. Refresh the history.",
     "История переписки": "Correspondence history",
-    "Письма этого ящика с точным email контакта в отправителе, «Кому» или «Копии». Скрытая копия и другие адреса контакта не учитываются. Просмотр ограничен 200 результатами серверного поиска; полнота зависит от индекса.": "Messages in this mailbox with the contact’s exact email in From, To or Cc. Bcc and other addresses for this contact are excluded. Viewing is limited to 200 server search results; completeness depends on the index.",
+    "У контакта нет действительного адреса почты.": "This contact has no valid email address.",
+    "Не удалось загрузить переписку.": "Could not load correspondence.",
     "Обновить переписку": "Refresh history",
     "Обновить сведения": "Refresh details",
     "От контакта": "From contact",
@@ -534,7 +528,7 @@
     "Ссылка добавлена. Проверьте встречу перед отправкой приглашений.": "Link added. Review the meeting before sending invitations.",
 
     "Расположение меню": "Navigation placement",
-    "Время встречи изменилось. Проверено актуальное время ниже.": "The meeting time changed. The current time checked is shown below.",
+    "Актуальное время встречи": "Current meeting time",
     "Время встречи недоступно": "Meeting time unavailable",
     "Предпросмотр закрыт": "Preview closed",
     "Некорректный PDF-документ": "Invalid PDF document",
@@ -563,10 +557,9 @@
     "Слот свободен": "Time slot is free",
     "Есть пересечение": "Scheduling conflict",
     "Есть предварительная занятость": "Tentative scheduling conflict",
-    "Не удалось полностью проверить ваш календарь": "Could not fully check your calendar",
+    "Занятость не удалось проверить": "Could not check availability",
     "Проверка неполная: возможны другие пересечения.": "The check is incomplete: there may be other conflicts.",
     "Занятое время": "Busy time",
-    "Для этой встречи": "For this occurrence",
     "Режим презентации или автоматическая защита содержимого активны.": "Presentation mode or automatic content protection is active.",
     "Открыть письмо": "Open message",
     "Закрыть уведомление:": "Dismiss notification:",
@@ -823,8 +816,8 @@
     "Не удалось открыть письмо": "Could not open message",
     "Повторить загрузку": "Retry loading",
     "Встреча отменена организатором. Ответ не требуется.": "The organizer cancelled this meeting. No response is required.",
-    "Не удалось проверить ответ:": "Could not check your response:",
-    ". Обновите письмо.": ". Refresh the message.",
+    "Не удалось загрузить ваш ответ. Обновите письмо.": "Could not load your response. Refresh the message.",
+    "Статус ответа недоступен": "Response status unavailable",
     "Проверяем ваш ответ в календаре Exchange…": "Checking your response in the Exchange calendar…",
     "Вы организатор встречи.": "You are the meeting organizer.",
     "Принять": "Accept",
@@ -1216,7 +1209,7 @@
     "Выберите контакт": "Select contact",
     "В письме не указан SMTP-адрес. Уточните получателя по справочнику.": "No SMTP address in this message. Look up the recipient in the directory.",
     "Дополнительные сведения в справочнике не найдены.": "No additional directory details found.",
-    "Справочник недоступен:": "Directory unavailable:",
+    "Не удалось обновить сведения из справочника.": "Could not refresh contact details from the directory.",
     "Календарь": "Calendar",
     "Личные контакты": "Personal contacts",
     "Без названия": "Untitled",
@@ -1661,8 +1654,7 @@
   english["Введите минимум две буквы имени или email для поиска в общем справочнике Exchange."] = "Type at least two letters of a name or email to search the Exchange directory.";
   english["OWA: неподдерживаемый формат справочника"] = "OWA: unsupported directory format";
   english["Справочник вернул записи без SMTP-адресов. Уточните поиск или введите email вручную."] = "The directory returned entries without SMTP addresses. Refine your search or enter an email manually.";
-  english["Не удалось выполнить поиск в справочнике OWA:"] = "OWA directory search failed:";
-  english["Поиск в справочнике недоступен:"] = "Directory search unavailable:";
+  english["Справочник недоступен. Можно ввести адрес вручную."] = "The directory is unavailable. You can enter the address manually.";
   english["Занято"] = "Busy";
   english["Рабочий день завершён"] = "Your working day has ended";
   english["Чёрный"] = "Black";
@@ -1726,8 +1718,8 @@
   english["Адресовано только мне"] = "Sent only to me";
   english["Отправители из справочника Exchange"] = "Senders from the Exchange directory";
   english["Внутренний отправитель Exchange"] = "Internal Exchange sender";
-  english["В этом правиле есть условия или действия, которые Aster пока не редактирует. Откройте правило в OWA или Outlook."] = "Aster cannot edit some of this rule’s conditions or actions. Open the rule in OWA or Outlook.";
-  english["Exchange сообщает, что правило повреждено или недоступно через EWS. Проверьте его в OWA или Outlook."] = "Exchange reports that this rule is invalid or unavailable through EWS. Check it in OWA or Outlook.";
+  english["Некоторые параметры этого правила доступны только для просмотра."] = "Some settings of this rule are read-only.";
+  english["Exchange не разрешает редактировать это правило."] = "Exchange does not allow editing this rule.";
   english["В ящике есть клиентские правила Outlook. Редактируйте правила через OWA или Outlook, чтобы сохранить их."] = "This mailbox has Outlook client rules. Edit rules in OWA or Outlook to retain them.";
   english["К списку правил"] = "Back to rules";
   english["Получено от"] = "Received from";

@@ -82,6 +82,40 @@ test('missing metadata is reported and does not claim a successful check or eras
   f.items.delete(entry.id); const list = await f.waiting.list(); assert.ok(list.sourceError); assert.equal(list.entries.length, 1);
   await f.waiting.remove({ id: entry.id }); assert.equal(f.waiting.entries().length, 0);
 });
+test('OWA retries partial reply metadata and can still detect other verified replies on that page', async () => {
+  const f = fixture();
+  const secondWait = { ...entry, id: 'another-sent', internetId: '<another@example.com>' };
+  f.store.data.waitingReplies = [entry, secondWait];
+  const item = (Id, References, flags) => ({
+    ItemId: { Id }, ItemClass: 'IPM.Note', DateTimeReceived: reply.date, References, ...flags,
+  });
+  const complete = { IsDraft: false, IsFromMe: false };
+  const items = new Map([
+    ['partial', item('partial', entry.internetId, { IsDraft: false })],
+    ['verified', item('verified', secondWait.internetId, complete)],
+    ['not-mail', { ItemId: { Id: 'not-mail' }, ItemClass: 'IPM.Schedule.Meeting.Request' }],
+  ]);
+  const batches = [];
+  f.client.owaOnly = true;
+  f.client.call = async (action, request) => {
+    assert.equal(action, 'GetItem');
+    const ids = request.Body.ItemIds.map(ref => ref.Id);
+    batches.push(ids);
+    return { Body: { Items: ids.map(id => items.get(id)) } };
+  };
+  const page = [...items.keys()].map(id => ({ id }));
+  await f.waiting.scan(page);
+  assert.equal(f.waiting.checkedAt, null);
+  assert.ok(f.waiting.error);
+  assert.deepEqual(f.waiting.entries().map(wait => wait.replyId), [null, 'verified']);
+  assert.deepEqual([...f.waiting.cache.keys()], ['verified', 'not-mail']);
+  items.set('partial', item('partial', entry.internetId, complete));
+  await f.waiting.scan(page);
+  assert.deepEqual(batches, [['partial', 'verified', 'not-mail'], ['partial']]);
+  assert.deepEqual(f.waiting.entries().map(wait => wait.replyId), ['partial', 'verified']);
+  assert.ok(f.waiting.checkedAt);
+  assert.equal(f.waiting.error, '');
+});
 test('automatic reply headers are read without requesting mail bodies', async () => {
   const f = fixture(); f.client.ews = async () => response(messageXML('auto', { InReplyTo: entry.internetId }).replace('</t:Message>', '<t:InternetMessageHeaders><t:InternetMessageHeader HeaderName="Auto-Submitted">auto-replied</t:InternetMessageHeader></t:InternetMessageHeaders></t:Message>'));
   assert.equal((await metadata(f.client, ['auto']))[0].automated, true);
@@ -104,4 +138,20 @@ test('metadata cache stays bounded, concurrent scans share one read, and failed 
   f.storageError = false; await f.waiting.scan([{ id: 'new-reply' }]);
   assert.equal(f.waiting.entries()[0].replyId, 'new-reply');
   const other = fixture(); assert.deepEqual(other.waiting.entries(), []); assert.equal(other.waiting.cache.size, 0);
+});
+test('a manual refresh checks its own inbox page even while a background scan is running', async () => {
+  const f = fixture();
+  await f.waiting.track({ id: entry.id, due });
+  f.items.set('old-mail', {});
+  f.items.set('new-reply', { InReplyTo: entry.internetId });
+  let release;
+  f.beforeResponse = () => new Promise(resolve => { release = resolve; });
+  const background = f.waiting.scan([{ id: 'old-mail' }]);
+  // The newly arrived reply is absent from the earlier page.
+  const refresh = f.waiting.scan([{ id: 'new-reply' }, { id: 'old-mail' }], { refresh: true });
+  release();
+  await Promise.all([background, refresh]);
+  assert.equal(f.waiting.entries()[0].replyId, 'new-reply');
+  assert.match(f.calls.at(-1).xml, /Id="new-reply"/);
+  assert.match(f.calls.at(-1).xml, /Id="old-mail"/, 'explicit refresh also revalidates cached metadata');
 });

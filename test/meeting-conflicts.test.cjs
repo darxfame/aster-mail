@@ -30,6 +30,9 @@ test('calendar view explicitly expands instances and requires proven completenes
   assert.match(xml, /StartDate="2026-10-25T00:30:00.000Z"/);
   assert.doesNotMatch(xml, /UpdateItem|SendItem|CreateItem/);
   assert.equal(C.query({ ...meeting, calendarType: 'RecurringMaster' }), null);
+  assert.ok(C.range({ start: '2026-10-25T00:00:00Z', end: '2026-11-25T00:00:00Z', calendarType: 'Occurrence' }));
+  assert.equal(C.range({ start: '2026-10-25T00:00:00Z', end: '2026-11-25T00:00:01Z' }), null);
+  assert.equal(C.range({ ...meeting, start: null }), null);
   const root = { '@_IncludesLastItemInRange': 'true', '@_TotalItemsInView': '0', Items: '' };
   assert.equal(C.normalize({ RootFolder: root }, meeting).kind, 'free');
   assert.equal(C.normalize({ RootFolder: { ...root, '@_IncludesLastItemInRange': 'false' } }, meeting).kind, 'unknown');
@@ -161,6 +164,7 @@ test('a late conflict result cannot replace a newer meeting card', async () => {
   const context = vm.createContext({ tr: value => value, meetingRequest: 0, activeMeeting: null, window: { asterLoading: require('../src/loading-ui.js') },
     state: { demo: false, events: [], view: 'mail' }, $: () => dialog, document: { querySelector: () => target }, ref: value => value,
     modal() { dialog.open = true; }, api: async (_operation, ref) => ({ id: ref.id, attachments: [] }), renderMeetingCard() {},
+    invitationResponse: value => value, canCheckInvitationConflicts: () => true,
     loadMeetingConflicts: () => new Promise(resolve => pending.push(resolve)), meetingConflictMarkup: result => result.label });
   vm.runInContext(source.slice(source.indexOf('async function openMeeting('), source.indexOf('function renderMeetingCard(')), context);
   await context.openMeeting({ id: 'first' }); await context.openMeeting({ id: 'second' });

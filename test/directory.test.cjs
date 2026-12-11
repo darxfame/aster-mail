@@ -33,7 +33,7 @@ test('EX legacy names resolve to SMTP contact addresses and duplicates are remov
   const result = normalize(P.parseSOAP(xml)); assert.equal(result.items.length, 1); assert.equal(result.items[0].email, 'irina@example.com'); assert.equal(result.items[0].company, 'Research'); assert.equal(result.items[0].phone, '+7 000 123-45-67');
 });
 test('directory failures keep the actual cause, and invalid queries never reach the server', async () => {
-  await assert.rejects(client(response('ErrorAccessDenied')).instance.contacts({ query: 'Ирина' }), /EWS ResolveNames.*ErrorAccessDenied/);
+  await assert.rejects(client(response('ErrorAccessDenied')).instance.contacts({ query: 'Ирина' }), error => error.cause?.code === 'ErrorAccessDenied' && !error.message.includes('EWS'));
   const fake = client(response('NoError'));
   await assert.rejects(fake.instance.contacts({ query: 'a' })); assert.equal(fake.calls.length, 0);
   const escaped = client(response('ErrorNameResolutionNoResults')); await escaped.instance.contacts({ query: 'A & B' }); assert.match(escaped.calls[1].options.body, /A &amp; B/);

@@ -127,7 +127,7 @@ class OWAClient {
     finally { if (['CreateItem', 'CreateAttachment', 'SendItem', 'UpdateItem', 'MoveItem', 'DeleteItem', 'UpdateInboxRules', 'MarkAllItemsAsRead', 'CreateFolder', 'UpdateFolder', 'MoveFolder'].includes(action)) this.mailCache.clear({ preserveImages: true }); }
   }
   async requestSOAP(action, xml) {
-    if (this.owaOnly) throw new Error(tr('Эта операция требует EWS. Продолжите в браузерном OWA.'));
+    if (this.owaOnly) throw Object.assign(new Error(tr('Действие недоступно при текущем подключении.')), { code: 'ErrorNotSupported' });
     if (!this.canary) await this.authenticate();
     // Sending is deliberately never retried: a lost reply does not mean the server did not send.
     const response = await this.transport(`${this.origin}/EWS/Exchange.asmx`, {

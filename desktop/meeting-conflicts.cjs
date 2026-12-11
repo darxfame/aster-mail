@@ -1,13 +1,8 @@
 const P = require('./protocol.cjs');
 const C = require('./calendar-events.cjs');
-const { analyze } = require('../src/meeting-conflicts.js');
+const { analyze, range } = require('../src/meeting-conflicts.js');
 const fields = ['item:Subject', 'item:Sensitivity', 'calendar:Start', 'calendar:End', 'calendar:IsCancelled', 'calendar:MyResponseType', 'calendar:LegacyFreeBusyStatus', 'calendar:CalendarItemType'];
 const maxEntries = 1000;
-function range(meeting) {
-  const start = new Date(meeting.start), end = new Date(meeting.end);
-  if (!Number.isFinite(+start) || !Number.isFinite(+end) || end <= start || end - start > 31 * 86400000 || meeting.calendarType === 'RecurringMaster') return null;
-  return { start: start.toISOString(), end: end.toISOString() };
-}
 function query(meeting) {
   const interval = range(meeting);
   if (!interval) return null;

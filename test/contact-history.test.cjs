@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const H = require('../src/contact-history.js');
 const { read } = require('../desktop/contact-history.cjs');
+const { OWAClient } = require('../desktop/owa.cjs');
 const P = require('../desktop/protocol.cjs');
 const email = 'anna@example.com';
 function xml(id, patch = {}) {
@@ -37,6 +38,53 @@ test('history verifies full metadata without body/attachments/Bcc, preserves ser
   assert.match(f.calls[1].payload, /message:ToRecipients/); assert.match(f.calls[1].payload, /message:CcRecipients/);
   assert.doesNotMatch(f.calls[1].payload, /item:(?:Body|MimeContent|Attachments)|message:BccRecipients/);
   assert.deepEqual(Object.keys(result.items[0]), ['id', 'changeKey', 'parentId', 'subject', 'date', 'role', 'from']);
+});
+test('OWA-only history verifies recipients in batched JSON GetItem across pages without using EWS', async () => {
+  const calls = [];
+  const person = EmailAddress => ({ Mailbox: { EmailAddress, RoutingType: 'SMTP' } });
+  const original = (Id, fields) => ({ ItemId: { Id, ChangeKey: 'fresh' }, IsDraft: false, ...fields });
+  const originals = [
+    original('from', { From: person(email.toUpperCase()), DateTimeReceived: '2026-11-01T10:00:00Z' }),
+    original('to', { ToRecipients: [person(email)], DateTimeSent: '2026-11-01T09:00:00Z' }),
+    original('draft', { From: person(email), IsDraft: true }),
+    original('bcc', { From: person(email + '.other'), BccRecipients: [person(email)] }),
+    original('cc', { CcRecipients: [person(email)] }),
+    original('sender', { From: person('other@example.com'), Sender: person(email) }),
+    original('unknown-draft-status', { IsDraft: undefined, ToRecipients: [person(email)] }),
+    original('draft-string', { IsDraft: 'true', From: person(email) }),
+  ];
+  let omitOriginal = false;
+  const client = new OWAClient({ server: 'https://mail.example.com', useEws: false }, async (url, options) => {
+    assert.equal(new URL(url).pathname, '/owa/service.svc');
+    const action = options.headers.Action, { Body } = JSON.parse(options.body);
+    calls.push(action);
+    let response = {};
+    if (action === 'ExecuteSearch') {
+      assert.equal(Body.Query, H.query(email));
+      const candidates = Body.ResultRowOffset === 0 ? originals.slice(0, 4) : originals.slice(4);
+      response = { SearchResults: { Items: candidates.map(value => ({ ItemId: value.ItemId })), MoreResultsAvailable: Body.ResultRowOffset === 0 } };
+    } else if (action === 'GetItem') {
+      assert.equal(Body.ItemShape.BaseShape, 'IdOnly');
+      assert.deepEqual(Body.ItemShape.AdditionalProperties.map(field => field.FieldURI),
+        ['Subject', 'ParentFolderId', 'DateTimeReceived', 'DateTimeSent', 'IsDraft', 'From', 'ToRecipients', 'CcRecipients']);
+      const items = originals.filter(value => Body.ItemIds.some(ref => ref.Id === value.ItemId.Id)).reverse();
+      if (omitOriginal) items.pop();
+      response = { ResponseMessages: { Items: items.map(value => ({ ResponseCode: 'NoError', Items: [value] })) } };
+    }
+    return { status: 200, text: JSON.stringify({ Body: response }) };
+  }, async () => null);
+  client.canary = 'fictional-token';
+  const first = await read(client, { email }, () => {});
+  assert.deepEqual(first.items.map(item => [item.id, item.role]), [['from', 'from'], ['to', 'to']]);
+  assert.equal(first.items[1].date, '2026-11-01T09:00:00.000Z');
+  assert.equal(first.more, true);
+  assert.equal(first.nextOffset, 4);
+  const second = await read(client, { email, offset: first.nextOffset }, () => {});
+  assert.deepEqual(second.items.map(item => [item.id, item.role]), [['cc', 'cc']]);
+  assert.equal(second.more, false);
+  assert.deepEqual(calls, ['StartSearchSession', 'ExecuteSearch', 'GetItem', 'ExecuteSearch', 'GetItem']);
+  omitOriginal = true;
+  await assert.rejects(read(client, { email }, () => {}), /недоступны/);
 });
 test('paging uses raw candidate counts rather than filtered rows and caps viewing at 200 results', async () => {
   const f = fixture(); f.page = { items: [{ id: 'one' }], more: true, nextOffset: 150 };

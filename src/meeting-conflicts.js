@@ -1,4 +1,10 @@
 (function (root) {
+  function range(meeting) {
+    const start = Date.parse(meeting.start), end = Date.parse(meeting.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start ||
+        end - start > 31 * 86400000 || meeting.calendarType === 'RecurringMaster') return null;
+    return { start: new Date(start).toISOString(), end: new Date(end).toISOString() };
+  }
   function analyze(meeting, events, complete) {
     const start = Date.parse(meeting.start), end = Date.parse(meeting.end);
     const conflicts = [], tentative = [];
@@ -18,6 +24,6 @@
     }
     return { kind: conflicts.length ? 'busy' : tentative.length ? 'tentative' : unknown ? 'unknown' : 'free', complete: !unknown, conflicts, tentative, start: meeting.start, end: meeting.end };
   }
-  const api = { analyze };
+  const api = { analyze, range };
   if (typeof module !== 'undefined') module.exports = api; else root.asterMeetingConflicts = api;
 })(typeof window === 'undefined' ? {} : window);
