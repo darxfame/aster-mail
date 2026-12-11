@@ -12,6 +12,7 @@ function normalize(o) {
   const attendees = (value, role) => list(value?.Attendee || value).map(a => person(a, role));
   const rawAttachments = Array.isArray(o.Attachments) ? o.Attachments : [...list(o.Attachments?.FileAttachment), ...list(o.Attachments?.ItemAttachment)];
   const response = o.MyResponseType || o.ResponseType || '';
+  const showAs = o.FreeBusyType || o.LegacyFreeBusyStatus;
   return {
     id: id(o.ItemId), changeKey: o.ItemId?.ChangeKey || o.ItemId?.['@_ChangeKey'] || '', title: o.Subject || tr('(Без названия)'), start: T.exchange(o.Start), end: T.exchange(o.End),
     organizer: P.address(o.Organizer?.Mailbox || o.Organizer), response,
@@ -22,7 +23,7 @@ function normalize(o) {
     attendees: [...attendees(o.RequiredAttendees, 'required'), ...attendees(o.OptionalAttendees, 'optional'), ...attendees(o.Resources, 'resource')],
     attachments: rawAttachments.filter(a => id(a.AttachmentId)).map(a => ({ id: id(a.AttachmentId), name: a.Name || tr('Вложение'), size: Number(a.Size) || 0, type: a.ContentType || '', contentId: a.ContentId || '', inline: flag(a.IsInline) })),
     hasReminderSettings: o.ReminderIsSet !== undefined || o.IsReminderSet !== undefined || o.ReminderMinutesBeforeStart !== undefined,
-    showAs: o.LegacyFreeBusyStatus || 'Busy', showAsKnown: ['Free', 'Tentative', 'Busy', 'OOF', 'WorkingElsewhere'].includes(o.LegacyFreeBusyStatus), sensitivity: o.Sensitivity || 'Normal', reminder: Number(o.ReminderMinutesBeforeStart ?? 15), reminderSet: flag(o.ReminderIsSet ?? o.IsReminderSet ?? true),
+    showAs: showAs || 'Busy', showAsKnown: ['Free', 'Tentative', 'Busy', 'OOF', 'WorkingElsewhere'].includes(showAs), sensitivity: o.Sensitivity || 'Normal', reminder: Number(o.ReminderMinutesBeforeStart ?? 15), reminderSet: flag(o.ReminderIsSet ?? o.IsReminderSet ?? true),
     canModify: o.EffectiveRights?.Modify === undefined ? null : flag(o.EffectiveRights.Modify),
     canDelete: o.EffectiveRights?.Delete === undefined ? null : flag(o.EffectiveRights.Delete),
     isMeeting: o.IsMeeting === undefined ? null : flag(o.IsMeeting),

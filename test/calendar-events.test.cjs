@@ -68,8 +68,14 @@ test('OWA calendar writes preserve permissions, recurrence scope and the last at
   assert.equal(last().SendCalendarInvitationsOrCancellations, 'SendToNone');
   assert.equal(last().ItemChange.Updates[0].Item.ReminderMinutesBeforeStart, 10);
   assert.deepEqual(await value.respond({ ref: source, response: 'AcceptItem', sendResponse: false }), { status: 'accepted' });
-  assert.equal(last().MessageDisposition, 'SaveOnly');
-  assert.equal(last().Items[0].__type, 'AcceptItem:#Exchange');
+  assert.equal(calls.at(-1).options.headers.Action, 'RespondToCalendarEvent');
+  assert.deepEqual(last().EventId, { __type: 'ItemId:#Exchange', Id: source.id, ChangeKey: source.changeKey });
+  assert.equal(last().Response, 'Accept');
+  assert.equal(last().SendResponse, false);
+  assert.deepEqual(await value.respond({ ref: source, response: 'TentativelyAcceptItem', scope: 'series' }), { status: 'sent' });
+  assert.deepEqual(last().EventId, { __type: 'ItemId:#Exchange', Id: 'master', ChangeKey: 'master-key' });
+  assert.equal(last().Response, 'Tentative');
+  assert.equal(last().SendResponse, true);
   await value.removeEvent({ ref: source, expectedChangeKey: source.changeKey });
   assert.equal(last().DeleteType, 'MoveToDeletedItems');
   assert.equal(last().SendMeetingCancellations, 'SendToNone');
@@ -85,6 +91,25 @@ test('OWA calendar writes preserve permissions, recurrence scope and the last at
   assert.equal(writes[1].Body.ParentItemId.ChangeKey, 'draft-key');
   assert.equal(writes[2].Body.ItemIds[0].ChangeKey, 'with-files');
   assert.ok(calls.every(call => call.url.includes('/owa/service.svc')));
+});
+test('OWA RSVP falls back only after an explicit unsupported-action response', async () => {
+  const calendar = require('../desktop/owa-calendar.cjs');
+  const actions = [];
+  let failure = Object.assign(new Error('Action unavailable'), { code: 'ErrorNotSupported' });
+  const value = { canary: 'fictional', async call(action, payload, options) {
+    actions.push(action);
+    assert.equal(options.retry, false);
+    if (action === 'RespondToCalendarEvent') throw failure;
+    assert.equal(payload.Body.MessageDisposition, 'SaveOnly');
+    assert.equal(payload.Body.Items[0].ReferenceItemId.ChangeKey, source.changeKey);
+    return { Body: { ResponseCode: 'NoError' } };
+  } };
+  await calendar.respond(value, source, 'AcceptItem', false);
+  assert.deepEqual(actions, ['RespondToCalendarEvent', 'CreateItem']);
+  actions.length = 0;
+  failure = new Error('Connection interrupted after request');
+  await assert.rejects(calendar.respond(value, source, 'AcceptItem', false), /Операция не повторялась/);
+  assert.deepEqual(actions, ['RespondToCalendarEvent']);
 });
 test('direct OWA calendar discussion replies leave recipient selection to Exchange', async () => {
   const { value, calls } = client(({ headers }) => {

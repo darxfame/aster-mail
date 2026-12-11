@@ -51,7 +51,7 @@ test('OWA checks only the account calendar for an external invitation with 500 a
   const client = new OWAClient({ server: 'https://mail.example.test', username: 'fictional', useEws: false }, async () => assert.fail('Unexpected transport'), async () => 'token');
   const calls = [];
   const calendarItem = { ItemId: { Id: 'self' }, Start: meeting.start, End: meeting.end, LegacyFreeBusyStatus: 'Tentative' };
-  let view = { Items: [calendarItem] }, root = { Items: [calendarItem], IncludesLastItemInRange: true, TotalItemsInView: 1 };
+  let view = { Items: [calendarItem], IncludesLastItemInRange: false }, root = { Items: [calendarItem], IncludesLastItemInRange: true, TotalItemsInView: 1 };
   client.eventDetails = async () => ({ ...meeting, attendees: Array.from({ length: 500 }, (_, i) => ({ email: `${i}@external.example.test` })) });
   client.calendarView = async () => view;
   client.call = async (operation, payload) => {
@@ -72,12 +72,12 @@ test('OWA checks only the account calendar for an external invitation with 500 a
   const busy = await check();
   assert.equal(busy.kind, 'busy');
   assert.equal(busy.complete, false);
-  view = { Items: root.Items };
+  view = { ...view, Items: root.Items };
   root = { Items: [], IncludesLastItemInRange: true, TotalItemsInView: 0 };
   assert.equal((await check()).kind, 'busy', 'A second read cannot hide an overlap from the calendar view');
   client.call = async () => { throw new Error('FindItem unavailable'); };
   assert.equal((await check()).kind, 'busy');
-  view = { Items: [calendarItem] };
+  view = { ...view, Items: [calendarItem] };
   assert.equal((await check()).kind, 'unknown');
   view = { ...view, IncludesLastItemInRange: true };
   assert.equal((await check()).kind, 'free');
@@ -89,7 +89,7 @@ test('OWA confirms incomplete calendar reads using browser free/busy for the own
     const action = options.headers.Action;
     calls.push(action);
     if (action === 'FindItem') assert.equal(options.headers['X-OWA-ActionName'], 'Browse_All');
-    let Body = { Items: [] };
+    let Body = { Items: [], IncludesLastItemInRange: false };
     if (action === 'GetUserAvailabilityInternal') {
       assert.equal(options.headers['X-OWA-ActionName'], 'GetUserAvailabilityInternalAction');
       assert.equal(options.headers['X-OWA-UrlPostData'], undefined);
@@ -108,6 +108,33 @@ test('OWA confirms incomplete calendar reads using browser free/busy for the own
     merged = unchecked;
     assert.equal((await check()).kind, 'unknown', 'Busy, NoData and partial replies do not confirm a free interval');
   }
+});
+test('OWA calendar returns the requested window without paging and reports FreeBusyType', async () => {
+  const self = { ItemId: { Id: meeting.id }, Start: meeting.start, End: meeting.end, FreeBusyType: 'Tentative' };
+  const other = { ...self, ItemId: { Id: 'other' }, Subject: 'Other meeting' };
+  let view = { Items: [self] };
+  const calls = [];
+  const client = new OWAClient({ server: 'https://mail.example.test', username: 'owner@example.test' }, async (url, options) => {
+    assert.equal(new URL(url).pathname, '/owa/service.svc');
+    const action = options.headers.Action;
+    calls.push(action);
+    if (action === 'GetCalendarEvent') return { status: 200, text: JSON.stringify({ Body: { Items: [{ ...self, Subject: 'Invitation', MyResponseType: 'Unknown' }] } }) };
+    assert.equal(action, 'GetCalendarView');
+    return { status: 200, text: JSON.stringify({ Body: view }) };
+  }, async () => 'token');
+  client.canary = 'token';
+  const check = () => client.eventConflicts({ ref: { id: meeting.id } });
+  assert.equal((await check()).kind, 'free', 'The tentative invitation itself is excluded by ID');
+  for (const [status, kind] of [['Busy', 'busy'], ['OOF', 'busy'], ['Tentative', 'tentative'], ['Free', 'free']]) {
+    view = { Items: [self, { ...other, FreeBusyType: status }] };
+    const result = await check();
+    assert.equal(result.kind, kind);
+    assert.equal(result.complete, true);
+    if (kind === 'busy') assert.equal(result.conflicts[0].title, other.Subject);
+  }
+  assert.deepEqual(calls, Array.from({ length: 5 }, () => ['GetCalendarEvent', 'GetCalendarView']).flat());
+  assert.equal(C.calendarViewComplete({ Items: [self], TotalItemsInView: 2 }, [self]), false);
+  assert.equal(C.calendarViewComplete({ Items: [null] }, []), false);
 });
 test('an invitation with known times needs no calendar item to check the account calendar', async () => {
   const client = new OWAClient({ server: 'https://mail.example.test', username: 'fictional' }, async () => assert.fail('Unexpected transport'), async () => 'token');

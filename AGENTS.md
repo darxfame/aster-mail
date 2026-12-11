@@ -190,6 +190,20 @@ The `examples/modules/sandbox-demo` package is a synthetic fixture, never enable
 or installed automatically in production. Explicit isolated developer fixtures may
 install it with fictional accounts only. Provider implementations are maintained in the separate aster-mail-modules repository.
 
+## Required OWA References
+
+Before changing handling of Exchange operations, OWA request or response formats,
+or the behavior that depends on those responses, inspect the relevant source in
+all three reference projects and check it against Aster Mail's current code.
+Use the [OWA reference graph](docs/OWA-REFERENCES.md) to find the implementations
+and tests. Treat the upstream code as evidence of protocol behavior. Record the
+exact revision and check its license if adapting code. This review does not
+require Xerj or execution of the reference projects.
+
+- [ilyabazhenov/mac-owa-widget](https://github.com/ilyabazhenov/mac-owa-widget)
+- [ma-nakaya/outlook-web-mcp-server (LobeHub)](https://lobehub.com/ru/mcp/ma-nakaya-outlook-web-mcp-server), [source](https://github.com/ma-nakaya/outlook-web-mcp-server)
+- [mainpart/owa-mail-mcp](https://github.com/mainpart/owa-mail-mcp)
+
 ## Optional Xerj Reference Tool
 
 Xerj is OPTIONAL. Ask the user and receive explicit approval before each use for

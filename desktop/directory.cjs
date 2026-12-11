@@ -20,7 +20,8 @@ function normalize(data) {
   return { items, more: false, truncated: String(set?.['@_IncludesLastItemInRange']).toLowerCase() === 'false' };
 }
 function normalizePeople(body) {
-  const people = body.ResultSet;
+  const people = Array.isArray(body.ResultSet) && body.ResultSet.length ? body.ResultSet :
+    Array.isArray(body.People) ? body.People : body.ResultSet;
   if (!Array.isArray(people)) throw Object.assign(new Error(tr('OWA: неподдерживаемый формат справочника')), { code: 'OWADirectoryFormatUnsupported' });
   const seen = new Set(), items = [];
   for (const person of people) {

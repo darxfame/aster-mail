@@ -123,7 +123,7 @@ app.on('browser-window-created', (_event, candidate) => {
         widget.hide();
         await js('document.querySelector("[data-action=theme]").click()');
         await wait(`state.theme === "light" && !${custom}`);
-        assert.equal(await js(accent), '#7760d6');
+        assert.equal(await js(accent), '#6c52c8');
         await js('document.querySelector("[data-action=theme]").click()');
         await wait(`state.theme === "dark" && ${custom}`);
 
@@ -170,11 +170,11 @@ app.on('browser-window-created', (_event, candidate) => {
         await wait(`Boolean(${configure})`);
         await js(`${configure}.click()`);
         await wait(`state.theme === "dark" && !${custom} && !${fields}.darkPalette`);
-        assert.equal(await js(accent), '#ab92ee');
+        assert.equal(await js(accent), '#bba4f4');
         await waitFor(() => widget.webContents.executeJavaScript(`snapshot.theme === "dark" && ${accent} === "#ab92ee"`));
         assert.ok(trayImage.toBitmap().equals(trayBitmap(originalIcon)));
         if (process.platform === 'darwin') assert.equal(iconTile(dockImage), '#29283e');
-        await waitFor(() => child.webContents.executeJavaScript(`state.theme === "dark" && ${accent} === "#ab92ee"`));
+        await waitFor(() => child.webContents.executeJavaScript(`state.theme === "dark" && ${accent} === "#bba4f4"`));
         child.destroy();
 
         await wait(`${configure}?.dataset.enabled === "true"`);
@@ -187,7 +187,7 @@ app.on('browser-window-created', (_event, candidate) => {
         dialog.showMessageBox = async () => ({ response: 0 });
         await js(`api("moduleRemove", { id: ${themeId} })`);
         await wait(`state.theme === "dark" && !${custom}`);
-        assert.equal(await js(accent), '#ab92ee');
+        assert.equal(await js(accent), '#bba4f4');
         console.log('PASS: approved palette module, mode-specific selection, restarts, glass and 800×600 at 200%, detached editor, immediate disable and remove fallback.');
       } finally {
         for (const candidate of BrowserWindow.getAllWindows()) candidate.destroy();

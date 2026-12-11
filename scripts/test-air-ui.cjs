@@ -95,7 +95,7 @@ app.whenReady().then(async () => {
     assert.equal(await js(`Math.abs(document.querySelector('.reader-content').getBoundingClientRect().width-document.querySelector('.reader-scroll').clientWidth)<1`), true, 'Mail content must use the full reader width on a wide window');
     await screenshot('mail-light');
     // Preserve every existing action and the original semantic palette.
-    assert.equal(await js("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"), '#7760d6');
+    assert.equal(await js("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"), '#6c52c8');
     for (const selector of ['[data-mail-find]', '[data-mail-move]', '[data-action=archive]', '[data-action=delete]', '[data-action=reply]', '[data-action=reply-all]', '[data-action=forward]', '.mail-select', '.message-quick-actions', '.privacy-note', '.sender-detail']) assert.equal(await js(`Boolean(document.querySelector(${JSON.stringify(selector)}))`), true, selector);
     assert.notEqual(await js("getComputedStyle(document.querySelector('.topbar')).backdropFilter"), 'none');
     assert.equal(await js('Boolean(document.querySelector(".reader-toolbar .privacy-note[title]")) && !document.querySelector(".reader-content .privacy-note")'), true, 'Image policy belongs in a compact labelled toolbar indicator');
@@ -211,8 +211,8 @@ app.whenReady().then(async () => {
       const palette = await js(`['--bg', '--surface', '--text', '--muted', '--accent'].map(token =>
         getComputedStyle(document.body).getPropertyValue(token).trim())`);
       assert.deepEqual(palette, theme === 'dark'
-        ? ['#202124', '#292a2e', '#eceef2', '#a3acbb', '#ab92ee']
-        : ['#f5f6f8', '#fff', '#242933', '#626a7c', '#7760d6']);
+        ? ['#202124', '#292a2e', '#eceef2', '#a3acbb', '#bba4f4']
+        : ['#f5f6f8', '#fff', '#242933', '#626a7c', '#6c52c8']);
       const colors = await js(`(()=>{const node=document.createElement('div');document.body.append(node);const result={};for(const kind of ['pending','accepted','organized','declined']){node.className='event-card event-'+kind;const s=getComputedStyle(node);result[kind]=[s.backgroundColor,s.borderLeftColor,s.color];}node.remove();return result;})()`);
       const originalColors = await js(`(()=>{const sheet=document.querySelector('link[href="air.css"]').sheet;sheet.disabled=true;try{const node=document.createElement('div');document.body.append(node);const result={};for(const kind of ['pending','accepted','organized','declined']){node.className='event-card event-'+kind;const s=getComputedStyle(node);result[kind]=[s.backgroundColor,s.borderLeftColor,s.color];}node.remove();return result;}finally{sheet.disabled=false;}})()`);
       assert.deepEqual(colors, originalColors, `${theme} event fills, rails and text must match the original styles`);

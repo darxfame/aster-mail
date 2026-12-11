@@ -43,6 +43,8 @@ jobs:
         run: npm run test:compose-paste
       - name: Verify calendar invitation actions
         run: npm run test:calendar-actions
+      - name: Verify invitation availability and meeting cards
+        run: npm run test:meeting-attachments
       - name: Verify Windows Air window chrome
         run: npm run test:window-chrome
       - name: Verify native connection recovery

@@ -82,10 +82,20 @@ async function remove(client, current) {
 }
 
 async function respond(client, current, response, sendResponse) {
-  await write(client, 'CreateItem', {
-    MessageDisposition: sendResponse ? 'SendAndSaveCopy' : 'SaveOnly',
-    Items: [P.typed(response, { ReferenceItemId: reference(current) })],
-  });
+  const EventId = reference(current);
+  try {
+    await write(client, 'RespondToCalendarEvent', {
+      EventId, Response: { AcceptItem: 'Accept', TentativelyAcceptItem: 'Tentative', DeclineItem: 'Decline' }[response],
+      Notes: content('', 'HTML'), SendResponse: sendResponse,
+    });
+  } catch (error) {
+    // Older servers can reject the action before processing it. Ambiguous writes are never replayed.
+    if (!['ErrorInvalidOperation', 'ErrorInvalidServerVersion', 'ErrorNotImplemented', 'ErrorNotSupported'].includes(error.code)) throw error;
+    await write(client, 'CreateItem', {
+      MessageDisposition: sendResponse ? 'SendAndSaveCopy' : 'SaveOnly',
+      Items: [P.typed(response, { ReferenceItemId: EventId })],
+    });
+  }
 }
 
 async function message(client, current, data, { save = false, automaticRecipients = false } = {}) {

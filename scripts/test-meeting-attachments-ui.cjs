@@ -79,6 +79,7 @@ app.whenReady().then(async () => {
     await js('state.account.useEws = false; requests.length = 0; openMeeting(fixtureMeeting)');
     assert.deepEqual(await js('requests'), ['eventDetails', 'eventConflicts']);
     assert.equal(await js('Boolean(document.querySelector("#meeting-conflicts .meeting-conflicts"))'), false, 'An unknown result does not interrupt the calendar card');
+    assert.equal(await js('$("#meeting-conflicts [role=status]").textContent'), await js('tr("Занятость не подтверждена")'));
     assert.equal(await js('document.querySelector(".meeting-card-header h2").textContent'), 'Fictional meeting');
     assert.deepEqual(await js('[...document.querySelectorAll(".meeting-toolbar button")].map(button => button.dataset.action)'),
       ['meeting-local-reminders', 'meeting-edit', 'meeting-reply', 'meeting-reply-all', 'meeting-forward', 'meeting-delete']);
@@ -88,16 +89,16 @@ app.whenReady().then(async () => {
       const result = await pendingMeetingApi(operation, data);
       return operation === 'eventDetails' ? { ...result, response: 'Accept' } : result;
     }; requests.length = 0; openMeeting(fixtureMeeting)`);
-    assert.deepEqual(await js('requests'), ['eventDetails'], 'An accepted invitation does not request availability');
+    assert.deepEqual(await js('requests'), ['eventDetails', 'eventConflicts'], 'An accepted invitation checks availability');
     assert.equal(await js('Boolean(document.querySelector(".meeting-conflicts"))'), false);
     await js(`window.fixtureResponse = ''; window.fixtureCalendarType = 'Occurrence'; api = async (operation, data) => {
       const result = await pendingMeetingApi(operation, data);
       return operation === 'eventDetails' ? { ...result, response: fixtureResponse, calendarType: fixtureCalendarType } : result;
     }; requests.length = 0; openMeeting({ ...fixtureMeeting, response: 'Accept' })`);
-    assert.deepEqual(await js('requests'), ['eventDetails'], 'Partial details must not erase a known acceptance');
+    assert.deepEqual(await js('requests'), ['eventDetails', 'eventConflicts'], 'Partial details must not erase a known acceptance');
     assert.equal(await js('$(".meeting-card-header .meeting-status").textContent'), await js('tr("Принято")'));
     await js(`fixtureResponse = 'Unknown'; requests.length = 0; openMeeting({ ...fixtureMeeting, response: 'Accept' })`);
-    assert.deepEqual(await js('requests'), ['eventDetails'], 'Unknown must not be interpreted as no reply');
+    assert.deepEqual(await js('requests'), ['eventDetails', 'eventConflicts'], 'Unknown must not be interpreted as no reply');
     assert.equal(await js('$(".meeting-card-header .meeting-status").textContent'), await js('tr("Принято")'));
     await js(`fixtureResponse = 'NoResponseReceived'; requests.length = 0; openMeeting({ ...fixtureMeeting, response: 'Accept' })`);
     assert.deepEqual(await js('requests'), ['eventDetails', 'eventConflicts'], 'An explicit fresh response state takes precedence');
@@ -157,7 +158,7 @@ app.whenReady().then(async () => {
       api = async () => ({ kind: 'unknown', complete: false, ...${JSON.stringify(interval)} });
       return loadReaderMeeting(state.selected, () => true);
     })()`);
-    assert.equal(await js('Boolean($(".meeting-banner")) && !$(".meeting-banner .meeting-conflicts")'), true, 'An incomplete calendar response leaves the invitation readable without a warning');
+    assert.equal(await js('$(".meeting-banner .form-note[role=status]").textContent'), await js('tr("Занятость не подтверждена")'));
     await js(`api = async () => { throw new Error('Calendar temporarily unavailable'); }; loadReaderMeeting(state.selected, () => true)`);
     assert.equal(await js('Boolean($(".meeting-banner")) && !$(".meeting-banner .meeting-conflicts")'), true, 'An unavailable calendar also leaves the invitation readable without a warning');
     await js(`api = async () => ({
@@ -170,24 +171,45 @@ app.whenReady().then(async () => {
       api = async operation => {
         if (operation === 'personPhoto') return null;
         requests.push(operation);
+        if (operation === 'eventConflicts') return { kind: fixtureConflict, complete: fixtureConflict === 'free' };
         if (fixtureResponse === null) throw new Error('Calendar temporarily unavailable');
         return { ...state.selected.meeting, response: fixtureResponse, changeKey: 'fixture' };
       };
       fixtureResponse = 'Accept';
+      window.fixtureConflict = 'busy';
       return loadReaderMeeting(state.selected, () => true);
     })()`);
-    assert.deepEqual(await js('requests'), ['eventDetails']);
+    assert.deepEqual(await js('requests'), ['eventDetails', 'eventConflicts']);
     assert.equal(await js('Boolean(document.querySelector(".meeting-banner .rsvp-answered"))'), true);
-    assert.equal(await js('Boolean(document.querySelector(".meeting-banner .meeting-conflicts"))'), false);
-    await js(`fixtureResponse = ''; requests.length = 0; loadReaderMeeting(state.selected, () => true)`);
-    assert.deepEqual(await js('requests'), ['eventDetails']);
+    assert.equal(await js('$(".meeting-banner .conflict-busy strong").textContent'), await js('tr("Есть пересечение")'));
+    await js(`fixtureResponse = ''; fixtureConflict = 'unknown'; requests.length = 0; loadReaderMeeting(state.selected, () => true)`);
+    assert.deepEqual(await js('requests'), ['eventDetails', 'eventConflicts']);
     assert.equal(await js('Boolean(document.querySelector(".meeting-banner .rsvp-answered"))'), true);
-    await js(`fixtureResponse = 'Unknown'; requests.length = 0; loadReaderMeeting(state.selected, () => true)`);
-    assert.deepEqual(await js('requests'), ['eventDetails']);
+    assert.equal(await js('Boolean(document.querySelector(".meeting-banner [role=status]"))'), false);
+    await js(`fixtureResponse = 'Unknown'; fixtureConflict = 'free'; requests.length = 0; loadReaderMeeting(state.selected, () => true)`);
+    assert.deepEqual(await js('requests'), ['eventDetails', 'eventConflicts']);
     assert.equal(await js('Boolean(document.querySelector(".meeting-banner .rsvp-answered"))'), true);
+    assert.equal(await js('$(".meeting-banner .conflict-free strong").textContent'), await js('tr("Слот свободен")'));
     await js(`fixtureResponse = null; requests.length = 0; loadReaderMeeting(state.selected, () => true)`);
-    assert.deepEqual(await js('requests'), ['eventDetails']);
+    assert.deepEqual(await js('requests'), ['eventDetails', 'eventConflicts']);
     assert.equal(await js('Boolean(document.querySelector(".meeting-banner .rsvp-answered"))'), true);
+    await js(`(() => {
+      state.selected.meeting = { id: 'linked-invitation', ...${JSON.stringify(interval)} };
+      requests.length = 0;
+      api = async (operation, data) => {
+        if (operation === 'personPhoto') return null;
+        requests.push(operation);
+        if (operation === 'eventDetails') return { ...state.selected.meeting, response: 'Unknown', changeKey: 'fixture' };
+        if (operation === 'eventConflicts') return new Promise(resolve => { window.finishConflicts = resolve; });
+        throw new Error('Unexpected request: ' + operation);
+      };
+      window.pendingConflicts = loadReaderMeeting(state.selected, () => true);
+    })()`);
+    assert.deepEqual(await js('requests'), ['eventDetails', 'eventConflicts']);
+    assert.equal(await js('$(".meeting-banner .form-note[role=status]").textContent'), await js('tr("Проверяем занятость…")'));
+    await js(`finishConflicts({ kind: 'busy', complete: false, ...${JSON.stringify(interval)} }); pendingConflicts`);
+    assert.equal(await js('$(".meeting-banner .conflict-busy strong").textContent'), await js('tr("Есть пересечение")'));
+    assert.equal(await js('document.querySelectorAll(".meeting-banner button[data-action=rsvp]").length'), 4);
     console.log('PASS: meeting previews, responsive dialog, participant scrolling with and without a description, and conflicts for an unlinked invitation.');
   } finally {
     window?.destroy();

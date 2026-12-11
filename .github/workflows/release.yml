@@ -62,6 +62,8 @@ jobs:
         run: npm run test:compose-paste
       - name: Verify calendar invitation actions
         run: npm run test:calendar-actions
+      - name: Verify invitation availability and meeting cards
+        run: npm run test:meeting-attachments
       - name: Verify local MCP integration
         timeout-minutes: 2
         run: npm run test:mcp

@@ -77,3 +77,10 @@ test('OWA personas convert explicit SMTP alternatives, deduplicate and reject un
   assert.equal(result.items.length, 1); assert.equal(result.items[0].email, 'person@example.com'); assert.equal(result.truncated, true);
   assert.throws(() => normalizePeople({ ResultSet: [{ EmailAddress: { RoutingType: 'EX', EmailAddress: '/o=fictional' } }] }), /SMTP/);
 });
+test('OWA personas can arrive under People when ResultSet is absent or empty', () => {
+  const { normalizePeople } = require('../desktop/directory.cjs');
+  const person = { DisplayName: 'Fictional colleague', EmailAddress: { EmailAddress: 'person@example.com' } };
+  assert.equal(normalizePeople({ People: [person] }).items[0].email, 'person@example.com');
+  assert.equal(normalizePeople({ ResultSet: [], People: [person] }).items[0].email, 'person@example.com');
+  assert.equal(normalizePeople({ ResultSet: [person], People: [] }).items[0].email, 'person@example.com');
+});

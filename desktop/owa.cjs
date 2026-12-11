@@ -503,7 +503,7 @@ class OWAClient {
         try {
           const view = await this.calendarView(range);
           entries = view.Items.filter(item => item?.ItemId?.Id);
-          const complete = [true, 'true'].includes(view.IncludesLastItemInRange) && entries.length === view.Items.length;
+          const complete = C.calendarViewComplete(view, entries);
           result = analyze(meeting, entries.map(calendarEvents.normalize), complete);
         } catch (error) {
           if (error.connectionError) throw error;

@@ -15,6 +15,13 @@ function owaQuery({ start, end }) {
     ItemShape: P.typed('ItemResponseShape', { BaseShape: 'IdOnly', AdditionalProperties: fields.map(field => P.property(field.split(':')[1])) }),
   }, 'Exchange2016');
 }
+function calendarViewComplete(view, entries) {
+  // GetCalendarView reads the requested window without paging. Some servers
+  // also include a count or a completion flag, which must agree with the rows.
+  return entries.length === view.Items.length && entries.length < maxEntries &&
+    (view.IncludesLastItemInRange === undefined || [true, 'true'].includes(view.IncludesLastItemInRange)) &&
+    (view.TotalItemsInView === undefined || [entries.length, String(entries.length)].includes(view.TotalItemsInView));
+}
 function normalizeOwa(response, meeting, calendarEntries) {
   const roots = P.walk(response, value => Object.hasOwn(value, 'RootFolder'));
   if (roots.length !== 1) return null;
@@ -39,4 +46,4 @@ function normalize(response, meeting) {
   const complete = validItems && Object.hasOwn(root, 'Items') && [true, 'true'].includes(root['@_IncludesLastItemInRange']) && Number(root['@_TotalItemsInView']) === items.length && items.length < maxEntries;
   return analyze(meeting, items, complete);
 }
-module.exports = { range, query, normalize, owaQuery, normalizeOwa };
+module.exports = { range, query, normalize, owaQuery, normalizeOwa, calendarViewComplete };

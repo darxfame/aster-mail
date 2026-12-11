@@ -21,6 +21,11 @@ app.whenReady().then(async () => {
     let sentIdentityReads = 0;
     let humanReplyReads = 0;
     let createdMeeting;
+    let invitationResponse = 'NoResponseReceived';
+    let overlap = false;
+    let invitationWrites = 0;
+    const invitation = { ItemId: { Id: 'fictional-meeting', ChangeKey: 'fresh' }, Subject: 'Fictional meeting',
+      Start: '2026-10-29T10:00:00Z', End: '2026-10-29T11:00:00Z' };
     let autoReply = { AutoReplyState: 0, ExternalAudience: 0, InternalMessage: '<p>Automatic reply</p>', ExternalMessage: '' };
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=', 'base64');
     const inboxRules = [{ Identity: { RawIdentity: 'rule1', DisplayName: 'rule1' }, Name: 'Synthetic rule', Priority: 0, Enabled: true, MarkAsRead: false }];
@@ -156,7 +161,21 @@ app.whenReady().then(async () => {
           assert.equal(change.Updates[0].Item.Importance, 'High');
           text = JSON.stringify({ Body: { ResponseCode: 'NoError', Items: [{ ItemId: { Id: 'mail', ChangeKey: 'new-key' } }] } });
         } else if (action === 'GetCalendarView') {
-          text = JSON.stringify({ Body: { Items: [] } });
+          const Items = [{ ...invitation, FreeBusyType: invitationResponse === 'Accept' ? 'Busy' : 'Tentative' }];
+          if (overlap) Items.push({ ...invitation, ItemId: { Id: 'another-meeting' }, Subject: 'Overlap', FreeBusyType: 'Busy' });
+          text = JSON.stringify({ Body: { Items } });
+        } else if (action === 'RespondToCalendarEvent') {
+          invitationWrites++;
+          let data = '';
+          for await (const chunk of request) data += chunk;
+          const { Body, Header } = JSON.parse(data);
+          assert.equal(Header.RequestServerVersion, 'Exchange2013');
+          assert.equal(Body.EventId.Id, invitation.ItemId.Id);
+          assert.equal(Body.EventId.ChangeKey, invitation.ItemId.ChangeKey);
+          assert.equal(Body.Response, 'Accept');
+          assert.equal(Body.SendResponse, false);
+          invitationResponse = 'Accept';
+          text = JSON.stringify({ Body: { ResponseCode: 'NoError' } });
         } else if (action === 'FindItem') {
           assert.equal(request.headers['x-owa-actionname'], 'Browse_All');
           const { Body, Header } = JSON.parse(decodeURIComponent(request.headers['x-owa-urlpostdata']));
@@ -177,9 +196,9 @@ app.whenReady().then(async () => {
           } else {
             assert.equal(series ? Body.EventIds[0].OccurrenceId : Body.EventIds[0].Id, 'fictional-meeting');
             text = JSON.stringify({ Body: { Items: [{
-              ItemId: { Id: series ? 'fictional-series' : 'fictional-meeting', ChangeKey: 'fresh' }, Subject: 'Fictional meeting',
+              ...invitation, ItemId: { Id: series ? 'fictional-series' : 'fictional-meeting', ChangeKey: 'fresh' },
               CalendarItemType: series ? 'RecurringMaster' : 'Occurrence',
-              Start: '2026-10-29T10:00:00Z', End: '2026-10-29T11:00:00Z', MyResponseType: 'Tentative',
+              MyResponseType: invitationResponse,
               Body: { BodyType: 'HTML', Value: '<p>Agenda</p><img src="cid:picture">' },
               Organizer: { Mailbox: { EmailAddress: 'organizer@example.test' } },
               RequiredAttendees: [{ Mailbox: { EmailAddress: 'guest@example.test' } }],
@@ -194,6 +213,19 @@ app.whenReady().then(async () => {
             if (Body.FolderShape.BaseShape === 'IdOnly') sentIdentityReads++;
             text = JSON.stringify({ Body: { Folders: [{ FolderId: { Id: 'fictional-sent-folder' }, DisplayName: 'Fictional sent' }] } });
           } else text = JSON.stringify({ Body: { ResponseCode: 'NoError' } });
+        } else if (action === 'FindPeople') {
+          let data = '';
+          for await (const chunk of request) data += chunk;
+          const { Body } = JSON.parse(data);
+          assert.equal(Body.QueryString, 'colleague');
+          assert.equal(Body.ParentFolderId.BaseFolderId.Id, 'directory');
+          text = JSON.stringify({ Body: { ResultSet: [], People: [{ DisplayName: 'Fictional colleague',
+            EmailAddress: { EmailAddress: 'colleague@example.test', RoutingType: 'SMTP' } }] } });
+        } else if (action === 'GetUserAvailabilityInternal') {
+          const { request: payload } = JSON.parse(decodeURIComponent(request.headers['x-owa-urlpostdata']));
+          assert.equal(payload.Header.TimeZoneContext.TimeZoneDefinition.Id, 'UTC');
+          assert.deepEqual(payload.Body.MailboxDataArray.map(person => person.Email.Address), ['colleague@example.test']);
+          text = JSON.stringify({ Body: { FreeBusyResponseArray: [{ FreeBusyView: { MergedFreeBusy: '0214' } }] } });
         } else if (action === 'ExecuteSearch') {
           let data = '';
           for await (const chunk of request) data += chunk;
@@ -282,7 +314,7 @@ app.whenReady().then(async () => {
     assert.ok(disconnected.checks.slice(1).every(check => check.result === 'skipped' && !check.requests.length));
     console.log('PASS: native OWA/EWS diagnostics with a 404 and no raw data in the report');
     const ewsBeforeOwa = ewsRequests;
-    const owa = new OWAClient({ server: origin, username: 'fictional', password: 'fictional' }, transport, async () => null);
+    const owa = new OWAClient({ server: origin, username: 'fictional', password: 'fictional', useEws: false }, transport, async () => null);
     await owa.authenticate();
     const rules = await owa.mailRules();
     assert.equal(rules.owa, true);
@@ -297,6 +329,9 @@ app.whenReady().then(async () => {
     assert.equal(await owa.send({ to: 'recipient@example.test', subject: 'With file', body: 'Test',
       attachments: [{ name: 'test.txt', content: 'eA==' }] }), true);
     assert.equal(await owa.createContact({ name: 'Fictional contact', email: 'contact@example.test' }), true);
+    assert.deepEqual((await owa.contacts({ query: 'colleague' })).items.map(person => person.email), ['colleague@example.test']);
+    const [availability] = await owa.availability({ emails: 'colleague@example.test', start: invitation.Start, end: invitation.End });
+    assert.deepEqual(availability.blocks.map(block => block.type), ['Busy', 'Tentative', 'NoData']);
     const history = require(path.join(hostRoot, 'desktop/contact-history.cjs'));
     const historyPage = await history.read(owa, { email: 'contact@example.test' }, () => {});
     assert.deepEqual(historyPage.items.map(item => [item.id, item.subject, item.role]),
@@ -335,7 +370,7 @@ app.whenReady().then(async () => {
     const event = await owa.eventDetails({ id: 'fictional-meeting', changeKey: 'stale' });
     assert.equal(event.html, '<p>Agenda</p><img src="cid:picture">');
     assert.equal(event.ref.changeKey, 'fresh');
-    assert.equal(event.response, 'Tentative');
+    assert.equal(event.response, 'NoResponseReceived');
     assert.equal(event.attendees[0].email, 'guest@example.test');
     assert.equal((await owa.eventDetails({ ...event.ref, scope: 'series' })).id, 'fictional-series');
     assert.equal(await owa.updateEvent({ ref: event.ref, scope: 'series', expectedChangeKey: 'fresh',
@@ -351,8 +386,16 @@ app.whenReady().then(async () => {
     assert.equal(moved.ref.changeKey, 'moved-key');
     assert.equal(Date.parse(moved.start), Date.parse('2026-10-30T13:30:00Z'));
     assert.equal(Date.parse(moved.end) - Date.parse(moved.start), 60 * 60 * 1000);
-    const conflicts = await owa.eventConflicts({ ref: event.ref });
-    assert.equal(conflicts.kind, 'free', 'FindItem confirms completeness when GetCalendarView omits it');
+    const check = () => owa.eventConflicts({ ref: event.ref });
+    assert.equal((await check()).kind, 'free', 'Pending invitation itself is excluded');
+    overlap = true;
+    assert.deepEqual((await check()).conflicts.map(item => item.id), ['another-meeting']);
+    assert.deepEqual(await owa.respond({ ref: event.ref, response: 'AcceptItem', sendResponse: false }), { status: 'accepted' });
+    assert.equal((await owa.eventDetails(event.ref)).response, 'Accept');
+    assert.deepEqual((await check()).conflicts.map(item => item.id), ['another-meeting'], 'Accepted invitation itself is still excluded');
+    overlap = false;
+    assert.equal((await check()).kind, 'free');
+    assert.equal(invitationWrites, 1);
     assert.equal((await owa.eventImage({ id: 'picture+/', ref: event.ref })).dataURL, images.images['cid:picture']);
     assert.equal((await owa.contentImages({ kind: 'event', ref: event.ref })).images['cid:picture'], images.images['cid:picture']);
     await assert.rejects(owa.ews('GetInboxRules', ''), { code: 'ErrorNotSupported' });

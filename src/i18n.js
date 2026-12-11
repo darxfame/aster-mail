@@ -555,6 +555,7 @@
     "Приложения": "Applications",
     "Открытие вложений доступно в настольном приложении.": "Opening attachments is available in the desktop app.",
     "Слот свободен": "Time slot is free",
+    "Занятость не подтверждена": "Availability unconfirmed",
     "Есть пересечение": "Scheduling conflict",
     "Есть предварительная занятость": "Tentative scheduling conflict",
     "Занятое время": "Busy time",
