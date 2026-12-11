@@ -208,6 +208,28 @@ app.whenReady().then(async () => {
     await js(`proposedEvent.isOrganizer = true; await openMessage(proposalMail.id, state.generation, { markRead: false }); document.querySelector('[data-action="decline-meeting-time"]').click();`);
     await waitFor(`proposalCalls.length === 2`);
     assert.deepEqual(await js('proposalCalls[1]'), { operation: 'move', data: { ref: { id: 'proposal', changeKey: 'mail-key' }, folder: 'archive' } });
+    await js(`localValues[colleaguesKey()] = JSON.stringify([{ name: 'Ирина из коллег', email: 'irina@example.test' }]);
+      state.contacts = [];
+      api = async (operation, data) => operation === 'contacts' && data.query === 'Ирина'
+        ? new Promise(resolve => { window.finishParticipantSearch = resolve; }) : [];
+      eventModal();
+      const input = document.querySelector('#event-form input[name="attendees"]');
+      input.focus(); input.value = 'Ирина'; input.setSelectionRange(5, 5);
+      input.dispatchEvent(new Event('input', { bubbles: true }));`);
+    await waitFor(`typeof finishParticipantSearch === 'function'`);
+    const suggestions = `Array.from(document.querySelectorAll('#event-form .recipient-option strong'), row => row.textContent)`;
+    assert.deepEqual(await js(suggestions), ['Ирина из коллег']);
+    const key = name => js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '${name}', bubbles: true, cancelable: true }))`);
+    await key('ArrowDown');
+    await js(`finishParticipantSearch({ items: [
+      { name: 'Ирина из Exchange', email: 'exchange@example.test', source: 'directory' },
+      { name: 'Дубликат из Exchange', email: 'IRINA@example.test', source: 'directory' }
+    ] })`);
+    await waitFor(`document.querySelectorAll('#event-form .recipient-option').length === 2`);
+    assert.deepEqual(await js(suggestions), ['Ирина из коллег', 'Ирина из Exchange']);
+    await key('Enter');
+    assert.equal(await js(`document.querySelector('#event-form').elements.attendees.value`), 'irina@example.test, ');
+    console.log('PASS: saved colleagues stay above delayed Exchange results, duplicate addresses are removed, and Enter selects the highlighted colleague.');
     console.log('PASS: rich meeting replies and forwarding, series scope, meeting duration, proposed time actions, calendar navigation, removal permissions and protection against replay.');
   } catch (error) {
     console.error(error);

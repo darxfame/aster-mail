@@ -306,8 +306,13 @@
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }
   function show(input, people, message = '') {
-    const context = setup(input); context.options = people; context.active = -1; input.removeAttribute('aria-activedescendant');
-    context.box.innerHTML = people.map((person, i) => `<div class="recipient-option" role="option" id="${context.box.id}-${i}" data-index="${i}" aria-selected="false">${avatar(person.name || person.email, 0, person.email)}<div><strong>${esc(person.name || person.email)}</strong><small>${esc(person.email)}${person.source === 'directory' ? tr(' · Справочник Exchange') : ''}</small></div></div>`).join('') + (message ? `<div class="recipient-note" role="status">${esc(message)}</div>` : '');
+    const context = setup(input);
+    if (people[context.active] !== context.options[context.active]) {
+      context.active = -1;
+      input.removeAttribute('aria-activedescendant');
+    }
+    context.options = people;
+    context.box.innerHTML = people.map((person, i) => `<div class="recipient-option" role="option" id="${context.box.id}-${i}" data-index="${i}" aria-selected="${i === context.active}">${avatar(person.name || person.email, 0, person.email)}<div><strong>${esc(person.name || person.email)}</strong><small>${esc(person.email)}${person.source === 'directory' ? tr(' · Справочник Exchange') : ''}</small></div></div>`).join('') + (message ? `<div class="recipient-note" role="status">${esc(message)}</div>` : '');
     context.box.hidden = !people.length && !message; input.setAttribute('aria-expanded', String(!context.box.hidden));
   }
   function search(input) {
@@ -318,7 +323,7 @@
     if (query.length < 2 || query.length > 254) return;
     const other = otherParticipants(input);
     const excluded = [input.value.slice(0, current.start), input.value.slice(current.end), ...['attendees', 'optionalAttendees', 'to', 'cc', 'bcc'].filter(name => name !== input.name && (!other || name !== other.name || other.disabled)).map(name => input.form.elements[name]?.value || '')].join(',').split(/[,;\n]/).map(value => value.trim()).filter(Boolean);
-    const local = [...(meetingForms.get(input.form)?.people || []), ...addresses(other?.value || '').map(email => ({ email })), ...(state.demo ? window.asterDemo.contacts : [...colleagues(), ...state.contacts])];
+    const local = [...colleagues(), ...(meetingForms.get(input.form)?.people || []), ...addresses(other?.value || '').map(email => ({ email })), ...(state.demo ? window.asterDemo.contacts : state.contacts)];
     const found = matches(local, query, excluded); show(input, found, tr('Поиск в каталоге…'));
     const generation = context.generation, fingerprint = input.value, account = `${state.demo}|${state.account?.server}|${state.account?.username}|${state.account?.sessionId}`;
     context.timer = setTimeout(async () => {
@@ -326,7 +331,7 @@
       try {
         const result = state.demo ? { items: matches(window.asterDemo.directory, query) } : await api('contacts', { query });
         if (!current()) return;
-        const people = matches([...result.items, ...found], '', excluded);
+        const people = matches([...found, ...result.items], '', excluded);
         show(input, people, result.truncated ? tr('Много совпадений в справочнике Exchange. Уточните имя или email.') : people.length ? '' : tr('В справочнике Exchange совпадений нет. Можно ввести полный email вручную.'));
       } catch (error) { if (current()) show(input, found, `${tr("Поиск в общем справочнике не выполнен:")} ${errorText(error)}${tr(". Можно ввести полный email вручную.")}`); }
     }, 250);

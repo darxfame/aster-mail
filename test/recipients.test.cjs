@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const R = require('../src/recipients.js');
-function renderer(name, lookup) {
+function renderer(name, lookup, savedColleagues = []) {
   const fs = require('node:fs'), vm = require('node:vm'), handlers = {}, timers = new Map();
   let timerId = 0, box;
   const input = {
@@ -19,7 +19,7 @@ function renderer(name, lookup) {
   };
   const state = { demo: false, contacts: [], account: { server: 'https://mail.example.com', username: 'alice', sessionId: 'session-a' } };
   const context = vm.createContext({ errorText: require('../src/errors.js').message, window: {}, state, document, HTMLInputElement: Object, Event: class { constructor(type) { this.type = type; } },
-    tr: value => value, esc: value => value, avatar: () => '', colleagues: () => [], api: lookup,
+    tr: value => value, esc: value => value, avatar: () => '', colleagues: () => savedColleagues, api: lookup,
     setTimeout: callback => { timers.set(++timerId, callback); return timerId; }, clearTimeout: id => timers.delete(id),
   });
   vm.runInContext(fs.readFileSync(require.resolve('../src/recipients.js'), 'utf8'), context);
@@ -39,6 +39,29 @@ test('live meeting and compose suggestions call Exchange and preserve surroundin
     assert.doesNotMatch(h.box.innerHTML, /is not a function/);
     const key = value => h.handlers.keydown({ target: h.input, key: value, preventDefault() {} });
     key('ArrowDown'); key('Enter');
+    assert.equal(h.input.value, 'kept@example.com, irina@example.com, later@example.com');
+  }
+});
+test('colleagues keep their position and keyboard selection after Exchange returns', async () => {
+  for (const role of ['attendees', 'optionalAttendees']) {
+    const saved = [{ name: 'Ирина из коллег', email: 'irina@example.com' }];
+    let finish;
+    const h = renderer(role, () => new Promise(resolve => { finish = resolve; }), saved);
+    h.state.contacts = [{ name: 'Ирина из контактов', email: 'contact@example.com' }];
+    h.search();
+    const pending = h.flush();
+    assert.match(h.box.innerHTML, /Ирина из коллег.*Ирина из контактов/);
+    const key = value => h.handlers.keydown({ target: h.input, key: value, preventDefault() {} });
+    key('ArrowDown');
+    finish({ items: [
+      { name: 'Ирина из каталога', email: 'IRINA@example.com', source: 'directory' },
+      ...Array.from({ length: 10 }, (_, i) => ({ name: `Ирина ${i}`, email: `directory${i}@example.com`, source: 'directory' })),
+    ] });
+    await pending;
+    assert.match(h.box.innerHTML, /Ирина из коллег.*Ирина из контактов.*directory0@example.com/);
+    assert.doesNotMatch(h.box.innerHTML, /Ирина из каталога/);
+    assert.equal(h.box.querySelectorAll().length, 8);
+    key('Enter');
     assert.equal(h.input.value, 'kept@example.com, irina@example.com, later@example.com');
   }
 });
