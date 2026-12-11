@@ -23,16 +23,26 @@ app.whenReady().then(async () => {
     await js('document.querySelector("[data-action=demo]").click()'); await waitFor('state.demo && state.messages.length>0');
     await js(`state.view='contacts';loadView()`);
     assert.equal(await js('Boolean(document.querySelector("#colleagues-list [data-action=open-colleague]"))'), true, 'Pinned colleagues must be clickable');
+    assert.equal(await js('$("#colleagues-list .avatar").textContent'), 'АС');
+    assert.equal(await js('$(".contact-card .avatar").textContent'), 'АС');
     const output = path.join(root, 'release/contact-history-ui'); await fs.mkdir(output, { recursive: true });
     for (const width of [1280, 640]) {
       window.setSize(width, 850); await new Promise(resolve => setTimeout(resolve, 100));
       assert.equal(await js('document.querySelector(".colleagues-panel").scrollWidth<=document.querySelector(".colleagues-panel").clientWidth+1'), true);
       await fs.writeFile(path.join(output, `colleagues-${width}.jpg`), (await window.webContents.capturePage()).toJPEG(85));
     }
+    await js("document.body.classList.add('dark')");
+    const list = await js(`(() => {
+      const { x, y, width, height } = $('#colleagues-list').getBoundingClientRect();
+      return { x: Math.ceil(x), y: Math.ceil(y), width: Math.floor(width), height: Math.floor(height) };
+    })()`);
+    await fs.writeFile(path.join(output, 'avatars-dark.png'), (await window.webContents.capturePage(list)).toPNG());
+    await js("document.body.classList.remove('dark')");
     window.setSize(1280, 850);
     await js(`document.querySelector('#colleagues-list [data-action=open-colleague]').click()`);
     await waitFor('Boolean(currentContactCard()) && document.querySelector(".contact-history").getAttribute("aria-busy")!=="true"');
     assert.equal(await js('currentContactCard().person.email===colleagues()[0].email'), true);
+    assert.equal(await js('$(".contact-detail .avatar").textContent'), 'АС');
     assert.equal(await js('document.querySelector("[data-action=pin-card-contact]").disabled'), true, 'A pinned colleague is already in colleagues');
     assert.equal(await js('Boolean(document.querySelector(".contact-history-message"))'), true);
     assert.equal(await js('Boolean($(".contact-history > p.form-note:not([role])"))'), false);
@@ -84,6 +94,7 @@ app.whenReady().then(async () => {
     assert.equal(await js('colleagues().length === colleagueCount-1 && !colleagues()[0].team'), true);
     await js(`state.view='mail';loadView()`);
     await js(`window.fixtureId=state.messages[0].id;openMessage(fixtureId)`);
+    assert.equal(await js('$(".sender-detail > .avatar").textContent'), await js('initials(state.selected.from.name)'));
     await js(`window.originalReader=document.querySelector('#reader');for(let i=0;i<54;i++)window.asterDemo.messages.push({id:'history-'+i,subject:'History '+i,folder:'inbox',date:new Date(Date.now()-i*60000).toISOString(),from:{name:'Anna',email:'anna@example.com'},to:[],cc:[],read:false,text:'Fictional mail',attachments:[]});window.asterDemo.messages.push({id:'wrong-address',subject:'anna@example.com',folder:'inbox',date:new Date().toISOString(),from:{name:'Anna',email:'anna@example.com.other'},to:[],cc:[],bcc:[{email:'anna@example.com'}],read:false});document.querySelector('[data-action=open-mail-person][data-group=from]').click()`);
     await waitFor('Boolean(document.querySelector(".contact-history-message")) && document.querySelector(".contact-history").getAttribute("aria-busy")!=="true"');
     assert.equal(await js('document.querySelectorAll(".contact-history-message").length'), 50);
@@ -125,6 +136,34 @@ app.whenReady().then(async () => {
     await js(`document.querySelector('#modal').close();state.demo=true;state.account=null;applyLanguage('en');document.body.classList.add('dark');openContactCard({name:'Anna',email:'anna@example.com'})`);
     await waitFor('Boolean(document.querySelector(".contact-history-message"))');
     assert.match(await js('document.querySelector(".contact-history").textContent'), /Correspondence history/);
+    await js(`(() => {
+      state.demo = false; state.account = { sessionId: 'avatar-fixture' };
+      const sample = document.createElement('canvas'); sample.width = sample.height = 64;
+      const pixels = sample.getContext('2d');
+      const transparent = sample.toDataURL();
+      pixels.fillStyle = '#e9e4f5'; pixels.fillRect(0, 0, 64, 64);
+      const solid = sample.toDataURL();
+      pixels.fillStyle = '#276f59'; pixels.fillRect(0, 0, 32, 64);
+      const photo = sample.toDataURL();
+      const images = { 'transparent@example.test': transparent, 'solid@example.test': solid,
+        'photo@example.test': photo, 'broken@example.test': 'data:image/png;base64,invalid' };
+      window.avatarLookups = [];
+      api = async (operation, { email }) => {
+        if (operation === 'personPhoto') { avatarLookups.push(email); return images[email] || null; }
+        return null;
+      };
+      modal('Avatar fixture', '', '<div id="avatar-fixture">' + [
+        ['   ', 'first.last@example.test'], ['Ирина Новикова', 'transparent@example.test'],
+        ['Анна Акимова', 'solid@example.test'], ['Мария Романова', 'broken@example.test'],
+        ['Иванов-Сидоров Пётр Сергеевич', 'photo@example.test'], ['unknown@example.test', '']
+      ].map(([name, email]) => avatar(name, 0, email)).join('') + '</div>');
+    })()`);
+    await waitFor('avatarLookups.length === 5 && $("#avatar-fixture img")?.complete');
+    assert.deepEqual(await js('[...$("#avatar-fixture").children].map(a => [a.textContent, Boolean(a.querySelector("img")), Boolean(a.querySelector("svg"))])'),
+      [['', false, true], ['ИН', false, false], ['АА', false, false], ['МР', false, false], ['ИП', true, false], ['', false, true]]);
+    assert.equal(await js(`avatar('Ирина Новикова', 0, 'transparent@example.test').split('"')[1] ===
+      avatar('И. Новикова', 4, 'TRANSPARENT@example.test').split('"')[1]`), true);
     console.log('PASS: team creation, transfer, rename, removal and saved membership; colleague cards, compose, scheduling and correspondence history; RU/EN and 100%/200%/narrow layouts.');
+    console.log('PASS: avatars retain initials for missing, transparent, solid and invalid images and display usable photos.');
   } finally { window?.destroy(); await fs.rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }); }
 }).then(() => app.exit(0), error => { console.error(error); app.exit(1); });

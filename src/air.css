@@ -66,7 +66,6 @@ body.custom-theme {
 .mini-month-grid .selected-day { color: white; }
 .mini-today-button { color: var(--text); border-color: var(--line); background: var(--surface); }
 .sidebar-collapsed .mini-calendar-collapsed > .folder { color: var(--text); background: var(--accent-bg); }
-.sidebar .account-avatar { background: var(--accent-bg); color: var(--accent); border-color: var(--line); }
 .sidebar .account-card, .navigation-sidebar #sidebar-dock { border-color: var(--line); }
 .navigation-sidebar .bottom-dock .view-tab { background: transparent; color: var(--muted); border-color: transparent; }
 .navigation-sidebar .bottom-dock .view-tab:hover { background: var(--accent-bg); color: var(--text); }
@@ -318,7 +317,7 @@ body.windows.compose-window .modal-header button { -webkit-app-region: no-drag; 
 .meeting-participant-field .participant-card { display: flex; align-items: center; gap: 9px; width: 100%; flex: none; padding: 8px; border: 1px solid transparent; border-radius: 10px; background: var(--surface); cursor: text; }
 .meeting-participant-field .participant-card[draggable=true] { cursor: grab; }
 .meeting-participant-field .participant-card:hover { border-color: var(--line); }
-.participant-avatar { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--accent-bg); color: var(--accent); flex: none; font-size: 10px; }
+.participant-card > .avatar { width: 28px; height: 28px; border-radius: 9px; font-size: 10px; }
 .participant-copy { min-width: 0; }
 .participant-copy strong { display: block; font-size: 12px; font-weight: 550; line-height: 1.5; overflow-wrap: anywhere; }
 .participant-copy small { display: block; color: var(--muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }

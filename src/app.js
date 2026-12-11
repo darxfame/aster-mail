@@ -2,8 +2,20 @@
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const icon = name => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
-const initials = name => (name || '?').split(/[\s@.]+/).filter(Boolean).slice(0, 2).map(s => s[0]).join('').toUpperCase();
-const avatar = (name, tone = 0, email = '') => `<div class="avatar tone-${tone % 5}" ${email ? `data-person-email="${esc(email)}"` : ''}>${esc(initials(name))}</div>`;
+function initials(name) {
+  const words = String(name ?? '').normalize('NFC').split(/\s+/);
+  if (words.some(word => word.includes('@'))) return '';
+  return words.flatMap(word => word.match(/\p{L}/u) || []).slice(0, 2).join('').toUpperCase();
+}
+function avatar(name, tone = 0, email = '') {
+  const label = initials(name);
+  const identity = (email || name || '').trim().toLowerCase();
+  if (identity) {
+    tone = 0;
+    for (const char of identity) tone = (tone * 31 + char.codePointAt(0)) % 5;
+  }
+  return `<span class="avatar tone-${tone % 5}" aria-hidden="true" ${email ? `data-person-email="${esc(email)}"` : ''}>${label ? esc(label) : icon('people')}</span>`;
+}
 // Discard legacy plaintext preferences instead of importing unscoped corporate data.
 for (const key of Object.keys(window.localStorage)) if (key.startsWith('aster-') && key !== 'aster-language') window.localStorage.removeItem(key);
 let localValues = {}, localSave = Promise.resolve(), loginHint = null;
@@ -356,7 +368,7 @@ function renderSidebar() {
   const folderButtons = renderFolderTree();
   $('#sidebar').innerHTML = `<div class="wordmark"><span class="brand-star" aria-hidden="true">✳</span><span class="brand-text">aster<span> mail</span></span></div><button class="primary sidebar-compose" data-action="${state.view === 'calendar' ? 'new-event' : 'compose'}" aria-label="${state.view === 'calendar' ? tr('Создать встречу') : tr('Написать письмо')}" title="${state.view === 'calendar' ? tr('Создать встречу') : tr('Написать письмо')}">${icon('plus')}<span>${state.view === 'calendar' ? tr('Новая встреча') : tr('Написать письмо')}</span></button>
     <div class="sidebar-scroll">${state.view === 'calendar' ? miniMonthHTML() : `<div class="nav-caption">${tr("Почта")}</div><nav class="folder-list folder-tree" aria-label="${tr("Папки почты")}">${folderButtons}</nav>${state.account || state.demo ? `<button class="folder waiting-folder" data-action="waiting-replies" title="${tr('Жду ответа')}" aria-label="${tr('Жду ответа')}${state.waitingRepliesCount ? ` · ${state.waitingRepliesCount}` : ''}">${icon('clock')}<span class="folder-label">${tr('Жду ответа')}</span><span class="count" data-waiting-count ${state.waitingRepliesCount ? '' : 'hidden'}>${state.waitingRepliesCount || 0}</span></button><button class="folder waiting-folder" data-action="mail-reminders" title="${tr('Напоминания о письмах')}" aria-label="${tr('Напоминания о письмах')}">${icon('bell')}<span class="folder-label">${tr('Напоминания о письмах')}</span></button>` : ''}`}
-    </div><div id="sidebar-dock"></div><button class="account-card" data-action="settings" title="${tr("Настройки аккаунта")}" aria-label="${tr("Настройки аккаунта")}"><div class="account-avatar">${esc(initials(state.account?.username || 'Aster'))}</div><div class="account-info"><strong>${esc(state.account?.username || (state.demo ? tr('Демоаккаунт') : tr('Ваш аккаунт')))}</strong><small>${state.account ? esc(new URL(state.account.server).hostname) : state.demo ? tr('Вымышленные данные') : tr('Подключить Exchange')}</small></div></button>`;
+    </div><div id="sidebar-dock"></div><button class="account-card" data-action="settings" title="${tr("Настройки аккаунта")}" aria-label="${tr("Настройки аккаунта")}">${avatar(state.demo ? 'Aster' : '')}<div class="account-info"><strong>${esc(state.account?.username || (state.demo ? tr('Демоаккаунт') : tr('Ваш аккаунт')))}</strong><small>${state.account ? esc(new URL(state.account.server).hostname) : state.demo ? tr('Вымышленные данные') : tr('Подключить Exchange')}</small></div></button>`;
   document.body.classList.toggle('navigation-sidebar', navigationPlacement === 'sidebar');
   if (navigationPlacement === 'sidebar') $('#sidebar-dock').append(dock);
   else $('.statusbar').prepend(dock);

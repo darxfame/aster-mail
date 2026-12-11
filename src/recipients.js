@@ -152,12 +152,11 @@
           const email = part.trim(), button = document.createElement('button');
           button.type = 'button'; button.className = 'participant-card'; button.dataset.email = email;
           const person = context.people.find(person => person.email?.toLowerCase() === email.toLowerCase());
-          const picture = document.createElement('span'); picture.className = 'participant-avatar'; picture.textContent = initials(person?.name || email); picture.setAttribute('aria-hidden', 'true');
           const copy = document.createElement('span'); copy.className = 'participant-copy';
           const title = document.createElement('strong'); title.textContent = person?.name || email;
           copy.append(title);
           if (person?.name && person.name !== email) { const address = document.createElement('small'); address.textContent = email; copy.append(address); }
-          if (!mail) button.append(picture);
+          if (!mail) button.insertAdjacentHTML('beforeend', avatar(person?.name, 0, email));
           button.append(copy);
           button.title = mail ? `${email}\n${tr('Нажмите, чтобы исправить email.')}` : tr('Нажмите, чтобы исправить email. Перетащите, чтобы изменить роль участника.');
           button.disabled = input.disabled; button.draggable = !input.disabled && !otherParticipants(input)?.disabled;

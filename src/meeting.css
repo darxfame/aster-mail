@@ -44,7 +44,24 @@ body.dark .event-card.event-accepted{background:#244637;color:#b2e0c5;border-col
 .important { color: #d77b62; }.mail-dragging { opacity: .5; }.folder.folder-drop-target { outline: 2px solid #dfc2ff; outline-offset: -3px; background: #9d71cf80; }
 .meeting-main { min-height: 280px; }.meeting-people { min-height: 0; }.meeting-people-content > h3:first-child { margin-top: 0; }
 .meeting-attendee-scroll { max-height: clamp(120px,40dvh,340px); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
-.avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.avatar {
+  position: relative; overflow: hidden; display: grid; place-items: center;
+  width: 34px; height: 34px; flex-shrink: 0; border-radius: 11px;
+  font-size: 11px; font-weight: 650; line-height: 1;
+  color: var(--avatar-ink, var(--accent));
+  background: color-mix(in srgb, currentColor 14%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 20%, transparent);
+}
+.avatar.tone-1 { --avatar-ink: #276f59; }
+.avatar.tone-2 { --avatar-ink: #3c5990; }
+.avatar.tone-3 { --avatar-ink: #8c4c30; }
+.avatar.tone-4 { --avatar-ink: #933e67; }
+body.dark .avatar.tone-1 { --avatar-ink: #89d3b8; }
+body.dark .avatar.tone-2 { --avatar-ink: #a5baf2; }
+body.dark .avatar.tone-3 { --avatar-ink: #edb99b; }
+body.dark .avatar.tone-4 { --avatar-ink: #eda9ca; }
+.avatar > svg { width: 1.65em; height: 1.65em; }
+.avatar > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 #search-form { position: relative; }.people-search-suggestions { position: absolute; z-index: 25; left: 0; top: calc(100% + 8px); width: min(520px, 80vw); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); max-height: 360px; overflow-y: auto; }
 .people-suggestion { display: flex; gap: 10px; align-items: center; padding: 10px; }.people-suggestion.active,.people-suggestion:hover { background: var(--accent-bg); }.people-suggestion > button:first-of-type { min-width: 0; flex: 1; text-align: left; }.people-suggestion strong,.people-suggestion small { display: block; overflow-wrap: anywhere; }.people-suggestion strong { font-size: 12px; }.people-suggestion small { font-size: 10px; color: var(--muted); margin-top: 4px; }.people-suggestion .secondary { flex: none; padding: 7px; font-size: 10px; }
 .mail-attachments-top { max-width: 430px; margin: 0 0 10px; }

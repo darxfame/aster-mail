@@ -45,6 +45,8 @@ jobs:
         run: npm run test:calendar-actions
       - name: Verify invitation availability and meeting cards
         run: npm run test:meeting-attachments
+      - name: Verify contact avatars and cards
+        run: npm run test:contact-history
       - name: Verify Windows Air window chrome
         run: npm run test:window-chrome
       - name: Verify native connection recovery

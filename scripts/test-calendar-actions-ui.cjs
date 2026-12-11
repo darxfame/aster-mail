@@ -227,9 +227,17 @@ app.whenReady().then(async () => {
     ] })`);
     await waitFor(`document.querySelectorAll('#event-form .recipient-option').length === 2`);
     assert.deepEqual(await js(suggestions), ['Ирина из коллег', 'Ирина из Exchange']);
+    assert.deepEqual(await js(`[...document.querySelectorAll('#event-form .recipient-option .avatar')].map(a => a.textContent)`), ['ИИ', 'ИИ']);
     await key('Enter');
     assert.equal(await js(`document.querySelector('#event-form').elements.attendees.value`), 'irina@example.test, ');
     console.log('PASS: saved colleagues stay above delayed Exchange results, duplicate addresses are removed, and Enter selects the highlighted colleague.');
+    await js(`document.querySelector('#modal').close(); state.demo = true;
+      window.avatarMeeting = { ...fixtureEvent, attendees: [{ name: 'Иванова Анна Петровна', email: 'anna@example.test', role: 'required' }] };
+      openMeeting(avatarMeeting)`);
+    assert.equal(await js(`document.querySelector('.meeting-attendee-scroll .avatar').textContent`), 'ИА');
+    await js('editMeeting()');
+    assert.deepEqual(await js(`((avatar) => [avatar.textContent, avatar.dataset.personEmail])(document.querySelector('.participant-card .avatar'))`),
+      ['ИА', 'anna@example.test']);
     console.log('PASS: rich meeting replies and forwarding, series scope, meeting duration, proposed time actions, calendar navigation, removal permissions and protection against replay.');
   } catch (error) {
     console.error(error);

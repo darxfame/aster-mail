@@ -104,6 +104,23 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Photos are read lazily; the backend caches them only for the current account.
   const watched = new WeakSet(), cache = new Map(), queue = []; let inFlight = 0, photoAccount = accountKey();
+  async function decodePhoto(source) {
+    const photo = document.createElement('img');
+    photo.alt = ''; photo.src = source;
+    try { await photo.decode(); } catch { return null; }
+    const sample = document.createElement('canvas'); sample.width = sample.height = 8;
+    const pixels = sample.getContext('2d');
+    pixels.drawImage(photo, 0, 0, 8, 8);
+    const { data } = pixels.getImageData(0, 0, 8, 8);
+    let first = -1;
+    // OWA can return a transparent or solid placeholder as a successful photo.
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 32) continue;
+      if (first < 0) first = i;
+      else if (data[i] !== data[first] || data[i + 1] !== data[first + 1] || data[i + 2] !== data[first + 2]) return photo;
+    }
+    return null;
+  }
   async function pump() {
     while (inFlight < 4 && queue.length) {
       const { element, email, key } = queue.shift(); if (!element.isConnected || key !== accountKey()) continue;
@@ -111,9 +128,13 @@ document.addEventListener('DOMContentLoaded', () => {
       (async () => {
         try {
           let pending = cache.get(email);
-          if (!pending) { pending = state.demo ? Promise.resolve(null) : api('personPhoto', { email }).catch(() => null); cache.set(email, pending); }
-          const image = await pending;
-          if (image && key === accountKey() && element.isConnected) { const img = document.createElement('img'); img.src = image; img.alt = ''; element.replaceChildren(img); }
+          if (!pending) {
+            pending = state.demo ? Promise.resolve(null) : api('personPhoto', { email })
+              .then(source => source ? decodePhoto(source) : null).catch(() => null);
+            cache.set(email, pending);
+          }
+          const photo = await pending;
+          if (photo && key === accountKey() && element.isConnected) element.append(photo.cloneNode());
         } finally { inFlight--; void pump(); }
       })();
     }

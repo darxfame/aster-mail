@@ -64,6 +64,8 @@ jobs:
         run: npm run test:calendar-actions
       - name: Verify invitation availability and meeting cards
         run: npm run test:meeting-attachments
+      - name: Verify contact avatars and cards
+        run: npm run test:contact-history
       - name: Verify local MCP integration
         timeout-minutes: 2
         run: npm run test:mcp
