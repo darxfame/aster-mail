@@ -11,6 +11,15 @@ app.whenReady().then(async () => {
   try {
     window = new BrowserWindow({ show: true, width: 1100, height: 900, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
     const js = async code => { try { return await window.webContents.executeJavaScript(code); } catch (error) { throw new Error(code.slice(0, 200) + ': ' + error.message); } };
+    const waitForViewport = async (width, zoom = 1) => {
+      const deadline = Date.now() + 5000;
+      const expected = width / zoom;
+      while (Date.now() < deadline) {
+        if (Math.abs(await js('innerWidth') - expected) <= 2) return;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      assert.fail(`Viewport did not reach ${expected}px, actual width: ${await js('innerWidth')}px`);
+    };
     await window.loadFile(path.join(root, 'src/index.html'));
     await js(`document.querySelector('[data-action=demo]').click()`);
     await js(`openMeeting({...window.asterDemo.events[0],attachments:[{id:'agenda',name:'agenda.txt',type:'text/plain',size:40,previewText:'<script>fictional plain text</script>'},{id:'office',name:'agenda.docx',size:40},{id:'picture',name:'picture.png',type:'image/png',size:40,previewUrl:'../assets/icon.png'}]})`);
@@ -109,6 +118,7 @@ app.whenReady().then(async () => {
     assert.deepEqual(await js('requests'), ['eventDetails'], 'A series from search stays ineligible when the detail defaults to Single');
     await js('api = pendingMeetingApi; openMeeting(fixtureMeeting)');
     window.setContentSize(1280, 900);
+    await waitForViewport(1280);
     const participantsHeight = body => js(`(() => {
       activeMeeting.attendees = Array.from({ length: 60 }, (_, i) => ({ name: 'Participant ' + i }));
       activeMeeting.html = '';
@@ -126,6 +136,7 @@ app.whenReady().then(async () => {
     window.setContentSize(955, 820);
     for (const zoom of [1, 1.5, 2]) {
       window.webContents.setZoomFactor(zoom);
+      await waitForViewport(955, zoom);
       const bounds = await js(`(() => {
         const dialog = document.querySelector('#modal');
         const { left, right, width } = dialog.getBoundingClientRect();
