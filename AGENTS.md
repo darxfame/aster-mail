@@ -1,5 +1,7 @@
 # Repository Guidelines
 
+Before starting, continuing, or stopping an agent goal, read [docs/agent-goals.md](docs/agent-goals.md).
+
 ## Project Structure & Module Organization
 
 Aster Mail is an Electron client for Exchange OWA, targeting macOS
