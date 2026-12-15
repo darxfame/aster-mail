@@ -174,6 +174,7 @@ app.whenReady().then(async () => {
           assert.equal(Body.EventId.ChangeKey, invitation.ItemId.ChangeKey);
           assert.equal(Body.Response, 'Accept');
           assert.equal(Body.SendResponse, false);
+          assert.equal(Body.Notes.Value, '<html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"></head><body></body></html>');
           invitationResponse = 'Accept';
           text = JSON.stringify({ Body: { ResponseCode: 'NoError' } });
         } else if (action === 'FindItem') {

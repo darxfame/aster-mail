@@ -72,10 +72,12 @@ test('OWA calendar writes preserve permissions, recurrence scope and the last at
   assert.deepEqual(last().EventId, { __type: 'ItemId:#Exchange', Id: source.id, ChangeKey: source.changeKey });
   assert.equal(last().Response, 'Accept');
   assert.equal(last().SendResponse, false);
+  assert.equal(last().Notes.Value, '<html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"></head><body></body></html>');
   assert.deepEqual(await value.respond({ ref: source, response: 'TentativelyAcceptItem', scope: 'series' }), { status: 'sent' });
-  assert.deepEqual(last().EventId, { __type: 'ItemId:#Exchange', Id: 'master', ChangeKey: 'master-key' });
+  assert.deepEqual(last().EventId, { __type: 'RecurringMasterItemId:#Exchange', OccurrenceId: source.id, ChangeKey: source.changeKey });
   assert.equal(last().Response, 'Tentative');
   assert.equal(last().SendResponse, true);
+  assert.equal(last().Notes.BodyType, 'HTML');
   await value.removeEvent({ ref: source, expectedChangeKey: source.changeKey });
   assert.equal(last().DeleteType, 'MoveToDeletedItems');
   assert.equal(last().SendMeetingCancellations, 'SendToNone');
@@ -92,19 +94,27 @@ test('OWA calendar writes preserve permissions, recurrence scope and the last at
   assert.equal(writes[2].Body.ItemIds[0].ChangeKey, 'with-files');
   assert.ok(calls.every(call => call.url.includes('/owa/service.svc')));
 });
-test('OWA RSVP falls back only after an explicit unsupported-action response', async () => {
+test('OWA RSVP falls back only after the request was refused before processing', async () => {
   const calendar = require('../desktop/owa-calendar.cjs');
   const actions = [];
   let failure = Object.assign(new Error('Action unavailable'), { code: 'ErrorNotSupported' });
   const value = { canary: 'fictional', async call(action, payload, options) {
     actions.push(action);
     assert.equal(options.retry, false);
-    if (action === 'RespondToCalendarEvent') throw failure;
+    if (action === 'RespondToCalendarEvent') {
+      if (payload.Body.EventId.OccurrenceId) assert.equal(payload.Body.EventId.OccurrenceId, source.id);
+      throw failure;
+    }
     assert.equal(payload.Body.MessageDisposition, 'SaveOnly');
-    assert.equal(payload.Body.Items[0].ReferenceItemId.ChangeKey, source.changeKey);
+    assert.equal(payload.Body.Items[0].ReferenceItemId.__type, 'ItemId:#Exchange');
+    assert.equal(payload.Body.Items[0].ReferenceItemId.Id, failure.code === 'ErrorInvalidRequest' ? 'master' : source.id);
     return { Body: { ResponseCode: 'NoError' } };
   } };
   await calendar.respond(value, source, 'AcceptItem', false);
+  assert.deepEqual(actions, ['RespondToCalendarEvent', 'CreateItem']);
+  actions.length = 0;
+  failure = Object.assign(new Error('Request refused'), { code: 'ErrorInvalidRequest' });
+  await calendar.respond(value, { id: 'master', changeKey: 'master-key' }, 'AcceptItem', false, source);
   assert.deepEqual(actions, ['RespondToCalendarEvent', 'CreateItem']);
   actions.length = 0;
   failure = new Error('Connection interrupted after request');

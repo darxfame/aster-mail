@@ -600,7 +600,8 @@ class OWAClient {
     const latest = current.ref;
     const ref = `<t:ReferenceItemId Id="${P.escapeXML(latest.id)}"${latest.changeKey ? ` ChangeKey="${P.escapeXML(latest.changeKey)}"` : ''}/>`;
     try {
-      if (this.owaOnly) await owaCalendar.respond(this, current, data.response, sendResponse);
+      const occurrence = data.scope === 'series' && current.id !== data.ref.id ? data.ref : null;
+      if (this.owaOnly) await owaCalendar.respond(this, current, data.response, sendResponse, occurrence);
       else await this.ews('CreateItem', P.soap(`<m:CreateItem MessageDisposition="${sendResponse ? 'SendAndSaveCopy' : 'SaveOnly'}"><m:Items><t:${data.response}>${ref}</t:${data.response}></m:Items></m:CreateItem>`));
     } catch (error) {
       // Cancellation can race the read above; do not retry or pretend a response was sent.

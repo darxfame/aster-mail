@@ -10,6 +10,9 @@ const location = DisplayName => P.typed('EnhancedLocation', { DisplayName });
 const utcWallTime = value => value.slice(0, -1);
 const calendarWriteVersion = 'V2017_08_18';
 const responses = { reply: 'ReplyToItem', 'reply-all': 'ReplyAllToItem', forward: 'ForwardItem' };
+// Browser OWA sends this document even for an empty note. A blank Value is rejected when the response is mailed.
+const responseNotes = '<html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"></head><body></body></html>';
+const requestRefused = new Set(['ErrorInvalidOperation', 'ErrorInvalidServerVersion', 'ErrorNotImplemented', 'ErrorNotSupported', 'ErrorInvalidRequest', 'ErrorSchemaValidation']);
 
 function reference(value) {
   if (!value?.id || !value.changeKey) throw new Error(tr('Exchange не вернул версию встречи'));
@@ -81,19 +84,23 @@ async function remove(client, current) {
   return true;
 }
 
-async function respond(client, current, response, sendResponse) {
-  const EventId = reference(current);
+async function respond(client, current, response, sendResponse, occurrence) {
+  const master = reference(current);
+  // A series answer addresses the opened occurrence. The fallback has no series scope and uses the master.
+  const EventId = occurrence?.id ? P.typed('RecurringMasterItemId', {
+    OccurrenceId: occurrence.id, ...(occurrence.changeKey ? { ChangeKey: occurrence.changeKey } : {}),
+  }) : master;
   try {
     await write(client, 'RespondToCalendarEvent', {
       EventId, Response: { AcceptItem: 'Accept', TentativelyAcceptItem: 'Tentative', DeclineItem: 'Decline' }[response],
-      Notes: content('', 'HTML'), SendResponse: sendResponse,
+      Notes: content(responseNotes, 'HTML'), SendResponse: sendResponse,
     });
   } catch (error) {
-    // Older servers can reject the action before processing it. Ambiguous writes are never replayed.
-    if (!['ErrorInvalidOperation', 'ErrorInvalidServerVersion', 'ErrorNotImplemented', 'ErrorNotSupported'].includes(error.code)) throw error;
+    // These codes mean the request was refused before processing. Ambiguous writes are never replayed.
+    if (!requestRefused.has(error.code)) throw error;
     await write(client, 'CreateItem', {
       MessageDisposition: sendResponse ? 'SendAndSaveCopy' : 'SaveOnly',
-      Items: [P.typed(response, { ReferenceItemId: EventId })],
+      Items: [P.typed(response, { ReferenceItemId: master })],
     });
   }
 }
