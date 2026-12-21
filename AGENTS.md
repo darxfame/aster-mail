@@ -2,6 +2,10 @@
 
 Before starting, continuing, or stopping an agent goal, read [docs/agent-goals.md](docs/agent-goals.md).
 
+## OpenSpec Specifications
+
+Product behavior contracts live in `openspec/specs/<capability>/spec.md`; planning rules and project constraints for artifacts are in `openspec/config.yaml`. Before proposing a change, read the relevant capability spec and `openspec/config.yaml`. New work that changes observable behavior starts as an OpenSpec change under `openspec/changes/<name>/` (proposal, delta specs, design, tasks), is implemented from its tasks, and is archived with `openspec archive` so the main specs stay current. Keep specs in English with SHALL/MUST requirements and WHEN/THEN scenarios; `openspec validate --all --strict` must pass. OpenSpec artifacts do not replace this file: implementation rules, verification commands and stop conditions still come from AGENTS.md and [docs/agent-goals.md](docs/agent-goals.md). Behavioral changes update the affected spec in the same change.
+
 ## Project Structure & Module Organization
 
 Aster Mail is an Electron client for Exchange OWA, targeting macOS

@@ -1,0 +1,72 @@
+schema: spec-driven
+
+context: |
+  Language: English. All artifacts must be written in English; keep OpenSpec structural headings and
+  SHALL/MUST keywords in English.
+
+  Project rules that every artifact and change must respect (the full product contract lives in
+  openspec/specs/, AGENTS.md and docs/agent-goals.md):
+  - Aster Mail is an Electron desktop client for Exchange OWA/EWS on macOS (Apple Silicon, 13+) and Windows x64.
+    Shared features, fixes and UI changes apply to both platforms in the same change; a one-platform change must
+    address a platform-specific issue and name that platform.
+  - Never retry or replay a write after an uncertain result. Mutations (send, move, folder/rule/calendar/account/
+    module operations) are never replayed; reads may retry, and the 15-second OWA poll is the connection-recovery path.
+    An uncertain result is verified by an explicit read, never by a second write.
+  - HTTPS only for Exchange endpoints and same-origin authentication. TLS validation, renderer isolation
+    (contextIsolation, sandbox, no nodeIntegration), sanitized mail HTML, account-scoped sessions/caches and
+    encrypted local storage are security boundaries; requirements that touch them must state them explicitly.
+  - OWA is the default transport; EWS is an opt-in compatibility mode. When a requirement's behavior differs between
+    OWA and EWS, say so. Protocol request/response changes must be checked against the three reference projects in
+    docs/OWA-REFERENCES.md (cite the exact revision when adapting shapes).
+  - Provider implementations, service auth and service-specific protocols belong in the separate
+    aster-mail-modules repository, never in this repository; the host SDK stays generic.
+  - Provider/product behavior the repository does not default is a stop-and-ask decision; do not invent timing,
+    limits or UX defaults.
+  - Verification commands are named in every proposal and task list: at minimum `npm run check` and `npm test`,
+    plus the Electron scripts that cover the changed behavior and can run on this OS (e.g. `npm run test:connection`
+    after transport/auth changes, `npm run test:modules` after module changes). Visible UI changes must be verified
+    in the real Electron app or the browser demo with fictional data. Never run sending or invitation flows against
+    a real Exchange mailbox.
+  - Two-space indent, semicolons, camelCase, CommonJS `.cjs` in desktop/tests, plain browser JS in src/. UI strings
+    live in src/i18n.js (Russian source key + English value); code and comments are English. No new dependencies,
+    formatter or linter without a concrete need.
+skillsScope: project
+
+rules:
+  proposal:
+    - List affected capabilities using existing `openspec/specs/<capability>/` paths; propose a new capability only when none fits.
+    - Name the exact verification commands the change requires (see docs/agent-goals.md), and state whether both macOS and Windows are affected or why the change is platform-scoped.
+    - Do not restate AGENTS.md or existing specs as requirements; link them only when the change modifies them.
+    - List what is explicitly out of scope, including protocol behavior that cannot be confirmed from the references.
+
+  specs:
+    - Requirements state observable behavior and contracts (inputs, outputs, errors, security, reliability, limits), not function names or implementation steps.
+    - Use SHALL/MUST for normative statements; every requirement needs at least one `#### Scenario:` with a **WHEN**/**THEN** trigger and outcome.
+    - State uncertain-write behavior explicitly (no retry, verify by read) whenever a scenario touches a mutation.
+    - When behavior differs between OWA-default and EWS compatibility mode, say so in the requirement or scenario.
+    - Keep each requirement description to one behavior (<= 500 characters); move examples and edge cases into scenarios.
+    - A delta for a new capability starts with `## Purpose` (50+ characters); deltas for existing capabilities never include `## Purpose`.
+
+  design:
+    - Explain how main process, preload/renderer and protocol layers interact, including IPC/session guards and account-retirement behavior.
+    - Record security, privacy and platform (macOS/Windows) implications and any native verification limits.
+    - Cite the OWA reference projects and exact revisions when adapting protocol shapes.
+
+  tasks:
+    - Each task states how to verify completion (named test file, npm script, or observable behavior in Electron/browser demo).
+    - Include `npm run check`, `npm test` and the relevant Electron script; mark platform-only verification as such.
+    - Never create a task that sends mail or invitations against a real Exchange mailbox; tests use fictional data and injected transports.
+    - Put tests and documentation in the implementation group that needs them; the final group is for cross-cutting verification only.
+
+operations:
+  apply:
+    guidance:
+      - Read AGENTS.md, docs/agent-goals.md and the relevant openspec/specs/<capability>/ before editing; work through tasks in order and mark them complete only with evidence.
+      - Inspect callers, contracts and existing error/recovery behavior before changing an algorithm; reproduce the failure first and re-verify affected existing scenarios after the fix.
+      - Keep changes limited to the goal; do not stage unrelated dirty files and do not commit, tag or push unless the user asks.
+      - Run `npm run check`, `npm test` and the named Electron scripts; report any check that could not run (for example Windows-only scripts on macOS) instead of claiming success.
+      - If the change needs a product decision the repository does not default (behavior, timing, limit, version), stop and ask.
+  archive:
+    guidance:
+      - Confirm every task is checked and both macOS and Windows Checks jobs are green before archiving; summarize verification and any unverified platform checks.
+      - Run `openspec validate --all --strict` after archiving.
