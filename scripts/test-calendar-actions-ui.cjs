@@ -235,6 +235,20 @@ app.whenReady().then(async () => {
       window.avatarMeeting = { ...fixtureEvent, attendees: [{ name: 'Иванова Анна Петровна', email: 'anna@example.test', role: 'required' }] };
       openMeeting(avatarMeeting)`);
     assert.equal(await js(`document.querySelector('.meeting-attendee-scroll .avatar').textContent`), 'ИА');
+    const attendeeAvatar = await js(`(() => {
+      const avatar = document.querySelector('.meeting-attendee-scroll .avatar'), rect = avatar.getBoundingClientRect()
+      const style = getComputedStyle(avatar), response = getComputedStyle(avatar.parentElement.querySelector(':scope > div > span'))
+      const range = document.createRange()
+      range.selectNodeContents(avatar)
+      const text = range.getBoundingClientRect()
+      return { display: style.display, placeItems: style.placeItems, marginTop: style.marginTop, fontSize: style.fontSize,
+        lineHeight: style.lineHeight, color: style.color, square: Math.abs(rect.width - rect.height) < 1,
+        centered: Math.abs((text.left + text.right) / 2 - (rect.left + rect.right) / 2) < 1 && Math.abs((text.top + text.bottom) / 2 - (rect.top + rect.bottom) / 2) < 1,
+        responseDisplay: response.display, responseMarginTop: response.marginTop, responseFontSize: response.fontSize }
+    })()`);
+    assert.deepEqual(attendeeAvatar, { display: 'grid', placeItems: 'center', marginTop: '0px', fontSize: '11px',
+      lineHeight: '11px', color: 'rgb(108, 82, 200)', square: true, centered: true,
+      responseDisplay: 'block', responseMarginTop: '4px', responseFontSize: '12px' });
     await js('editMeeting()');
     assert.deepEqual(await js(`((avatar) => [avatar.textContent, avatar.dataset.personEmail])(document.querySelector('.participant-card .avatar'))`),
       ['ИА', 'anna@example.test']);

@@ -75,14 +75,20 @@ app.whenReady().then(async () => {
             const hidden = !list.getClientRects().length;
             recipients.querySelector('summary').click();
             const visible = list.getClientRects().length > 0;
+            const person = list.querySelector('.mail-person');
+            const avatar = person.querySelector('.avatar'), rect = avatar.getBoundingClientRect();
+            const avatarStyle = getComputedStyle(avatar), textStyle = getComputedStyle(person.querySelector(':scope > span:not(.avatar)'));
+            const recipientsLayout = { avatarSquare: Math.abs(rect.width - rect.height) < 1, avatarWidthAtMostBase: rect.width <= 34,
+              avatarFlexGrow: avatarStyle.flexGrow, avatarFlexShrink: avatarStyle.flexShrink, textFlexGrow: textStyle.flexGrow };
             recipients.querySelector('summary').click();
             const frame = document.querySelector('.email-frame'), inner = frame.contentDocument.documentElement;
             return { hidden, visible, closedAgain: !list.getClientRects().length,
               outerScheme: getComputedStyle(frame).colorScheme, innerScheme: frame.contentWindow.getComputedStyle(inner).colorScheme,
-              background: frame.contentWindow.getComputedStyle(inner).backgroundColor };
+              background: frame.contentWindow.getComputedStyle(inner).backgroundColor, ...recipientsLayout };
           })()`);
           assert.deepEqual(mail, { hidden: true, visible: true, closedAgain: true,
-            outerScheme: `${theme} only`, innerScheme: `${theme} only`, background: 'rgba(0, 0, 0, 0)' });
+            outerScheme: `${theme} only`, innerScheme: `${theme} only`, background: 'rgba(0, 0, 0, 0)',
+            avatarSquare: true, avatarWidthAtMostBase: true, avatarFlexGrow: '0', avatarFlexShrink: '0', textFlexGrow: '1' });
           await new Promise(resolve => setTimeout(resolve, 200));
           await fs.writeFile(path.join(output, `windows-${theme}.png`), (await window.webContents.capturePage()).toPNG());
         }
