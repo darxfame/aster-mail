@@ -11,11 +11,12 @@ test('HTML editing and outgoing serialization collapse source indentation while 
   const root = { asterRichContent: { sanitize: value => ({ body: { innerHTML: value, style: {} }, querySelectorAll: () => [] }) } };
   vm.runInNewContext(fs.readFileSync(require.resolve('../src/mail-editor.js'), 'utf8'), { window: root, tr: value => value });
   for (const html of [undefined, '<p>First</p>\n    <p><b>Second</b> line</p>']) {
-    const editor = { ...noop, style: {}, querySelector: () => null, classList: { toggle() {} }, querySelector: () => null, innerText: 'First\nSecond line' };
+    const editor = { ...noop, style: {}, childNodes: [], querySelector: () => null, classList: { toggle() {} }, innerText: 'First\nSecond line', cloneNode() { return this; } };
     const target = { querySelector: selector => selector === '.compose-editor' ? editor : selector === '.format-toolbar' ? toolbar : linkForm };
     const mounted = root.asterMailEditor.mount(target, '  plain text\n    indented', { html });
     assert.equal(editor.style.whiteSpace, html ? 'normal' : 'pre-wrap');
-    assert.ok(mounted.read().bodyHtml.startsWith(`<div style="white-space: ${html ? 'normal' : 'pre-wrap'}">`));
+    // Outgoing markup never inherits pre-wrap at block level, so server-added newlines between tags collapse.
+    assert.ok(mounted.read().bodyHtml.startsWith('<div style="white-space: normal">'));
     if (html) assert.equal(editor.innerHTML, html);
     else assert.equal(editor.textContent, '  plain text\n    indented');
   }

@@ -134,6 +134,36 @@ app.whenReady().then(async () => {
       plain.setData('text/plain', 'First line\\r\\n\\r\\nSecond line\\nThird line');
       paste(plain); void 0;`);
     assert.equal(await js('composeData.editor.read().body'), 'First line\n\nSecond line\nThird line');
+    // Sent plain mail must render like the editor even after Exchange/OWA re-indents the HTML between tags.
+    await js(`compose('new'); window.bodyEditor = document.querySelector('#compose-body');
+      bodyEditor.innerHTML = 'Hello  world   test<div>Second   line</div><div><br></div><div>After blank line\\nShift line</div><div>  lead  mid  </div>';
+      window.editorText = composeData.editor.read().body;
+      state.demo = false; state.account = { server: 'https://mail.example.test', sessionId: 'fictional' };
+      waitForComposeSend = async () => true;
+      api = async (operation, data) => { window.plainPayload = { operation, data }; throw new Error('Fictional plain write'); };
+      document.querySelector('#compose-form').subject.value = 'Spacing';
+      document.querySelector('#compose-form').to.value = 'anna@example.test';
+      sendCompose(false);`);
+    const plain = await js(`(() => {
+      const render = html => {
+        const doc = document.implementation.createHTMLDocument('');
+        doc.body.innerHTML = html;
+        const frame = document.createElement('iframe');
+        document.body.append(frame);
+        frame.contentDocument.body.innerHTML = doc.body.innerHTML;
+        frame.contentDocument.body.style.cssText = 'font: 13px/1.8 sans-serif; margin: 0';
+        const value = frame.contentDocument.body.innerText;
+        frame.remove();
+        return value;
+      };
+      const payload = window.plainPayload.data;
+      return { operation: window.plainPayload.operation, html: payload.bodyHtml, editorText: window.editorText, original: render(payload.bodyHtml), reindented: render(payload.bodyHtml.replace(/></g, '>\\n      <')) };
+    })()`);
+    assert.equal(plain.operation, 'send');
+    assert.equal(plain.original, plain.editorText);
+    assert.equal(plain.reindented, plain.editorText, 'server-added whitespace between tags must not become visible');
+    assert.doesNotMatch(plain.html, /white-space:\s*pre-wrap">[^<]*(?:<div|<br>)/, 'pre-wrap stays on text runs, not on the block wrapper');
+    assert.ok(plain.html.startsWith('<div style="white-space: normal">'));
     console.log('Clipboard images, formatted reply spacing and plain-text line breaks passed.');
   } catch (error) {
     console.error(error);

@@ -53,6 +53,16 @@ For OWA default mode, a message with attachments SHALL be saved as a draft, atta
 - **WHEN** the send request fails after it may have reached the server
 - **THEN** the composer reports an unknown result, keeps the draft warning and offers checking the outcome instead of resending
 
+#### Scenario: Definitive rejection is not reported as an uncertain send
+
+- **WHEN** a send or attachment write fails with a definitive Exchange rejection such as `ErrorAccessDenied`, `ErrorInvalidRecipients`, `ErrorMessageSizeExceeded` or an HTTP 4xx status other than 408
+- **THEN** the error keeps its `code` and `status` and is not marked with an uncertain-send outcome
+
+#### Scenario: Transport failure keeps connection metadata through the wrapper
+
+- **WHEN** an outgoing OWA write fails because the connection was lost or the server returned a status
+- **THEN** the error reported to the renderer still carries `connectionError`, `code` and `status` from the underlying transport error
+
 ### Requirement: Send outcome check reads mailboxes only
 
 After an uncertain send, the client SHALL offer checking whether the message was sent by reading Sent Items and Drafts for the message identifier and timing, and SHALL only report `sent` when the server's message identifier matches. The check SHALL NOT send the message again.
@@ -85,6 +95,21 @@ The client SHALL save and continue server drafts with `MessageDisposition: SaveO
 
 - **WHEN** the referenced item is not an ordinary mail draft
 - **THEN** editing is rejected and the user is directed to continue in OWA
+
+#### Scenario: Truncated EWS draft is rejected for editing
+
+- **WHEN** an EWS `GetItem` read of the draft marks the item or its body with `IsTruncated="true"`
+- **THEN** opening or writing the draft is rejected and the user is directed to continue editing in OWA without any UpdateItem, CreateAttachment or SendItem request
+
+#### Scenario: EWS draft write does not follow redirects
+
+- **WHEN** an EWS `UpdateItem`, `CreateAttachment` or `SendItem` for a draft receives an HTTP 3xx status
+- **THEN** the transport does not follow the redirect and the write is reported as failed once with the status preserved
+
+#### Scenario: Draft write failure keeps transport metadata
+
+- **WHEN** a draft save or send write fails because the connection was lost or the server returned a status
+- **THEN** the error reported to the composer still carries `connectionError`, `code` and `status` from the underlying transport error and the write is not repeated
 
 ### Requirement: Local encrypted draft recovery
 
@@ -142,3 +167,51 @@ When the user configured an Undo Send delay (5–30 seconds), the client SHALL h
 
 - **WHEN** the delay elapses without cancellation
 - **THEN** the client proceeds with the normal send flow once
+
+### Requirement: Compose dialog sizing, recipient disclosure and persisted expand state
+
+The compose dialog SHALL open compact by default, collapse Cc and Bcc behind the existing recipient disclosure toggles unless they already contain addresses, auto-expand in short or high-scale windows, and persist the user's expand toggle choice in account-local preferences through the existing account-local store.
+
+#### Scenario: Compose opens compact with Cc and Bcc collapsed
+
+- **WHEN** the user opens a new message without Cc or Bcc addresses
+- **THEN** the dialog is at most 680 px high and 860 px wide, the Cc and Bcc fields are hidden behind «Показать копию» / «Показать скрытую копию» toggles, and the hidden original inputs remain in the form so their values are submitted when added
+
+#### Scenario: Existing Cc or Bcc addresses stay visible
+
+- **WHEN** compose opens from reply-all, forward, a draft or a restored snapshot with Cc or Bcc addresses
+- **THEN** those recipient fields are shown with their addresses and the toggles report `aria-expanded="true"`
+
+#### Scenario: Expand toggle is remembered per account
+
+- **WHEN** the user toggles «Развернуть окно» to expanded and opens compose again in the same account
+- **THEN** the dialog reopens expanded, and the preference is saved through the account-local preference store rather than `localStorage` or Exchange
+
+#### Scenario: Short window or high scale expands automatically
+
+- **WHEN** the compose dialog opens in a window shorter than 700 px or at interface scale 150% or higher
+- **THEN** it expands to fill the available working area without changing the saved preference
+
+#### Scenario: Detached compose window stays full-window
+
+- **WHEN** compose is detached into its own window
+- **THEN** the dialog fills the native window, the expand toggle and its persistence do not apply to that window, and send ordering and the no-retry policy for uncertain sends are unchanged
+
+### Requirement: Plain-text sent body keeps its spacing after server re-indentation
+
+The client SHALL serialize the plain-text editor body so every space run, tab and line break the user typed is preserved in the sent HTML, SHALL wrap the body in a normal-white-space container so server re-indentation between tags does not add visible spaces or breaks, and SHALL keep rich-text formatting serialization unchanged.
+
+#### Scenario: Repeated spaces inside a plain line survive sending
+
+- **WHEN** the user writes two or more consecutive spaces or a leading/trailing space in a plain-text line and sends the message
+- **THEN** the outgoing body HTML keeps those spaces inside a pre-wrap span and the sent message shows the same spacing in sent items and OWA
+
+#### Scenario: Server re-indents outgoing tags
+
+- **WHEN** Exchange re-indents the sent body HTML between block tags
+- **THEN** the outer normal-white-space wrapper prevents the added indentation from rendering as visible spaces or extra line breaks
+
+#### Scenario: Rich formatting is not altered
+
+- **WHEN** the body contains formatted rich text from the allowlisted toolbar
+- **THEN** the sent HTML keeps its existing formatting and no extra whitespace wrappers are introduced for ordinary single-space text

@@ -35,7 +35,7 @@ function closeAuthentication(entry) { entry.authFlow?.close(); }
 async function signIn(host, entry, input) {
   host.current(entry);
   const definition = host.definition(entry);
-  if (!entry.context || !definition.authentication?.origins.includes(input.origin)) throw new Error('Authentication not declared');
+  if (!entry.userGesture || !definition.authentication?.origins.includes(input.origin)) throw new Error('Authentication not declared');
   if (entry.authFlow) { entry.authFlow.window.focus(); return authenticationStatus(host, entry); }
   const origin = input.origin, origins = [...definition.authentication.origins, ...definition.authentication.identityOrigins];
   const isolated = host.electron.session.fromPartition(`aster-module-auth-${crypto.randomUUID()}`, { cache: false });

@@ -31,9 +31,7 @@ async function write(client, action, payload, parse = success, send = null) {
   try { return parse(await client.call(action, payload, { retry: false, followRedirects: false })); }
   catch (error) {
     const message = `${error.message}${tr('\nРезультат операции может быть неизвестен. Проверьте «Черновики» и «Отправленные» в OWA перед повтором. Операция не повторялась.')}`;
-    const failure = send ? require('./send-outcome.cjs').uncertainSend(error, message, send) : new Error(message);
-    failure.connectionError = error.connectionError === true;
-    throw failure;
+    throw require('./send-outcome.cjs').writeError(error, message, send || undefined);
   }
 }
 async function readItem(client, ref) {

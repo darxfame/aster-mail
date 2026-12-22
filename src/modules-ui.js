@@ -68,7 +68,7 @@ async function handleModuleAction(button) {
     else if (action === 'module-configure') await api('moduleConfigure', { id, enabled: button.dataset.enabled === 'true' });
     else if (action === 'module-invoke') {
       const status = form?.querySelector('#meeting-module-status'); if (status) status.hidden = true;
-      const result = await api('moduleInvoke', { id, command: button.dataset.command, editorId: form?.dataset.moduleEditor, draft: moduleDraft(form) });
+      const result = await api('moduleInvoke', { id, command: button.dataset.command, editorId: form?.dataset.moduleEditor, draft: moduleDraft(form) }, { gesture: true });
       if (typeof result?.message === 'string' && result.message.trim()) moduleCommandFeedback(form, result.message.slice(0, 1000), Boolean(result.error));
       else if (result?.error) moduleCommandFeedback(form, tr('Не удалось выполнить действие модуля. Проверьте его настройки в разделе «Модули».'), true);
       return;
@@ -80,9 +80,9 @@ async function handleModuleAction(button) {
   } finally { button.disabled = false; if (form) { form.inert = false; modalBusy = false; } }
 }
 function moduleButtons(slot) {
-  return connectedModules.filter(item => item.enabled && !item.error).flatMap(item => item.commands.filter(command => command.slot === slot).map(command => `<button type="button" class="secondary" data-action="module-invoke" data-module="${esc(item.id)}" data-command="${esc(command.id)}">${esc(tr(command.title))}</button>`)).join('');
+  return connectedModules.filter(item => item.enabled && !item.error).flatMap(item => item.commands.filter(command => command.slot === slot).map(command => `<button type="button" class="secondary" data-action="module-invoke" data-module="${esc(item.id)}" data-command="${esc(command.id)}">${esc(command.title)}</button>`)).join('');
 }
-function moduleViewSlot(item, view) { return `<section class="module-view-part"><strong>${esc(view.title)}</strong><div class="module-view-slot" data-module="${esc(item.id)}" data-view="${esc(view.id)}" style="height:${view.height}px"></div></section>`; }
+function moduleViewSlot(item, view) { return `<section class="module-view-part"><strong>${esc(view.title)}</strong><div class="module-view-slot" data-module="${esc(item.id)}" data-view="${esc(view.id)}" style="height:${Number.isFinite(Number(view.height)) ? Math.max(100, Math.min(500, Math.round(Number(view.height)))) : 220}px"></div></section>`; }
 function moduleMeetingControls() { return '<div id="meeting-module-contributions"></div><p id="meeting-module-status" class="form-note" role="status" hidden></p>'; }
 function renderModuleContributions() {
   for (const slot of ['topbar', 'calendar']) {

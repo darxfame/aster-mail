@@ -59,7 +59,7 @@ app.whenReady().then(async () => {
     assert.equal(requests.length, 5);
     for (const settings of [{}, { blockExternalImages: true, imageAllow: ['images'] }]) {
       const allowed = imagePolicy(origin, settings);
-      const html = `<img src="${shortImage.replace('&', '&#38;')}" data-src="https://wrong.example.test/fallback.png">`;
+      const html = `<img src="${shortImage.replaceAll('&', '&#38;')}" data-src="https://wrong.example.test/fallback.png">`;
       const loaded = await load({ html, attachments: [] }, null, url => fetchContentImage(url, origin, fixture, lifetime.signal, allowed), origin, { allowed });
       assert.equal(loaded.images[shortImage], `data:image/png;base64,${image.toString('base64')}`);
     }
@@ -90,7 +90,7 @@ app.whenReady().then(async () => {
     assert.equal(decoded, true, 'HTTP bytes pass backend validation and decode inside the sandboxed reader');
     assert.deepEqual(await js('imageModes'), [false, true]);
     const avatar = 'https://images/avatar.png?s=64&v=123';
-    const avatarHtml = `<img width="48" src="${avatar.replace('&', '&amp;')}">`;
+    const avatarHtml = `<img width="48" src="${avatar.replaceAll('&', '&amp;')}">`;
     const avatarResult = await load({ html: avatarHtml, attachments: [] }, null,
       url => fetchContentImage(url, origin, fixture, lifetime.signal), origin);
     assert.deepEqual(avatarResult.errors, {});

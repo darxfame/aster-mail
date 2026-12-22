@@ -35,6 +35,14 @@
     "Укажите название команды от 1 до 80 символов.": "Enter a team name of 1 to 80 characters.",
     "Выберите хотя бы одного коллегу.": "Choose at least one colleague.",
     "Команда с таким названием уже есть.": "A team with this name already exists.",
+    "Теги коллеги": "Colleague tags",
+    "Теги": "Tags",
+    "Изменить теги": "Edit tags",
+    "Изменить теги:": "Edit tags:",
+    "Например: руководитель, Москва": "For example: manager, Moscow",
+    "Разделяйте теги запятыми или переносами строк. По ним работают поиск и подсказки получателей.": "Separate tags with commas or line breaks. Search and recipient suggestions use them.",
+    "Список коллег изменился. Откройте теги заново.": "The colleague list changed. Reopen the tags.",
+    "Можно добавить до 12 тегов длиной до 40 символов каждый.": "You can add up to 12 tags of up to 40 characters each.",
     "Светлая палитра": "Light palette",
     "Тёмная палитра": "Dark palette",
     "Стандартная палитра": "Standard palette",
@@ -99,6 +107,7 @@
     "Другой harness: добавьте сервер aster-mail из JSON ниже в его MCP-настройки. Транспорт — stdio, command — node, args — массив с путём к скрипту. Если формат настроек отличается, перенесите эти поля без изменения пути.": "Other harness: add the aster-mail server from the JSON below to its MCP settings. Transport: stdio; command: node; args: an array containing the script path. For another config format, transfer these fields without changing the path.",
 
     "MCP · Агенты": "MCP · Agents",
+    "Выберите, что агенту разрешено делать сразу, а что — только после вашего подтверждения.": "Choose what the agent may do at once and what needs your confirmation first.",
     "Как подключить агента · инструкция": "How to connect an agent · guide",
     "Сначала включите MCP": "Enable MCP first",
     "Включить MCP": "Enable MCP",
@@ -115,7 +124,7 @@
     "Подключите Exchange в Aster и перезапустите MCP-подключение в агенте. Попросите его найти письмо от нужного отправителя. Демо-почта через MCP недоступна.": "Connect Exchange in Aster and restart the MCP connection in your agent. Ask it to find mail from a sender. Demo mail is unavailable through MCP.",
     "Конфигурация MCP · JSON": "MCP configuration · JSON",
     "Выбранное состояние MCP сохраняется после перезапуска и обновления Aster. Доступ можно выключить здесь или в меню MCP.": "Your MCP setting is kept after restarting or updating Aster. Turn access off here or in the MCP menu.",
-    "Пароль Exchange агенту не передаётся. Отправка писем и операции со встречами выполняются без подтверждения в Aster; разрешение может запросить агент. Другие изменения требуют подтверждения в клиенте.": "Your Exchange password is never passed to the agent. Mail sends and calendar operations have no Aster confirmation; the agent may ask for authorization. Other changes require confirmation in the client.",
+    "Пароль Exchange агенту не передаётся. По умолчанию доступны состояние подключения и чтение почты, контактов и календаря. Остальные классы выключены; для каждого класса выберите запрет, подтверждение в Aster или разрешение. В разрешённом режиме отправка писем и операции со встречами выполняются без дополнительного окна Aster; разрешение запрашивает агент.": "The agent never receives your Exchange password. By default, it can read connection status, mail, contacts, and calendar events. Other classes are off; set each class to denied, ask for approval in Aster, or allowed. When allowed, mail sends and calendar operations run without an extra Aster dialog; the agent handles authorization.",
     "Конфигурация MCP скопирована": "MCP configuration copied",
 
     "Создать правило для отправителя": "Create a rule for this sender",
@@ -1770,6 +1779,10 @@
   english["Нет данных"] = "No data";
   english["Загрузка…"] = "Loading…";
   english["(Без темы)"] = "(No subject)";
+  english["Поиск по настройкам"] = "Search settings";
+  english["Найдено настроек:"] = "Settings found:";
+  english["Что нового"] = "What's new";
+  english["В последних версиях добавились MCP, автоответы, правила, рабочие дни и часы, раздел «Ваш день», настройка навигации, модули и обновления."] = "Recent releases added MCP, auto-replies, rules, working days and hours, the “Your day” section, navigation placement, modules and updates.";
   let language = 'ru';
   const normalize = value => value === 'en' ? 'en' : 'ru';
   function text(value) {

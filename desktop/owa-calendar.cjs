@@ -1,7 +1,7 @@
 const tr = require('../src/i18n.js').text;
 const P = require('./protocol.cjs');
 const events = require('./calendar-events.cjs');
-const { uncertainSend } = require('./send-outcome.cjs');
+const { writeError } = require('./send-outcome.cjs');
 
 const address = EmailAddress => P.typed('EmailAddress', { EmailAddress, RoutingType: 'SMTP', MailboxType: 'OneOff' });
 const attendees = values => values.map(EmailAddress => P.typed('AttendeeType', { Mailbox: { EmailAddress, RoutingType: 'SMTP' } }));
@@ -29,8 +29,7 @@ async function write(client, action, fields, { count = 1, send, parse, envelope 
   } catch (error) {
     if (/^Error[A-Z]/.test(error.code || '') || [400, 403, 404, 405, 409, 422, 501].includes(error.status)) throw error;
     const message = `${error.message}${tr('\nРезультат операции может быть неизвестен. Проверьте OWA перед повтором. Операция не повторялась.')}`;
-    if (send) throw uncertainSend(error, message, send);
-    throw Object.assign(new Error(message), { connectionError: error.connectionError === true });
+    throw writeError(error, message, send || undefined);
   }
 }
 

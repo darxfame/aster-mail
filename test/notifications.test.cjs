@@ -67,14 +67,25 @@ test('slow calendar polling does not block mail and duplicate concurrent mail po
   const source = fs.readFileSync(path.join(__dirname, '../desktop/main.cjs'), 'utf8');
   const begin = source.indexOf('async function pollMail()'), end = source.indexOf('\nconst page =', begin);
   let finish, calls = 0; const alerts = [];
-  const client = { mailCache: {generation:0}, inboxStatus: async () => null, messages: async options => { assert.equal(options.refresh, true); calls++; return new Promise(resolve => { finish = resolve; }); } };
+  const client = { syncId: 'session', mailCache: {generation:0}, inboxStatus: async () => null, messages: async options => { assert.equal(options.refresh, true); calls++; return new Promise(resolve => { finish = resolve; }); } };
   const context = vm.createContext({ publishConnectionHealth() {}, tr: value => value, client, window: null, polling: true, mailPolling: false, refreshPrivacy: async () => {}, notificationSettings: { mail: true }, tracker: { newMail: page => page }, queueMailAlert: message => ({ ...message, navigation: { id: message.id } }), mailAlert: require('../desktop/notifications.cjs').mailAlert, notify: (...args) => alerts.push(args), lastPollError: '' });
   vm.runInContext(source.slice(begin, end), context);
   const first = context.pollMail(); await context.pollMail(); assert.equal(calls, 1);
   finish({ items: [{ id: 'fresh', title: 'Anna', body: 'Preview' }] }); await first;
-  assert.equal(alerts.length, 1); assert.equal(context.mailPolling, false);
+  assert.equal(alerts.length, 1); assert.equal(alerts[0][3].sessionId, 'session'); assert.equal(context.mailPolling, false);
   const stale = context.pollMail(); context.client = {}; finish({ items: [{ id: 'other-account' }] }); await stale;
   assert.equal(alerts.length, 1);
+});
+test('alert clicks are ignored after the account session changes and meeting alerts carry the session', () => {
+  const vm = require('node:vm'), source = fs.readFileSync(path.join(__dirname, '../desktop/main.cjs'), 'utf8');
+  const shown = [], revealed = [];
+  class FakeNotification { static isSupported() { return true; } constructor(options) { this.options = options; this.handlers = {}; shown.push(this); } on(event, handler) { this.handlers[event] = handler; } show() {} close() {} }
+  const context = vm.createContext({ tr: value => value, Notification: FakeNotification, privacyHidden: () => false, notificationSettings: { sounds: false }, activeNotifications: new Set(), client: { syncId: 'alice' }, reveal: navigation => revealed.push(navigation), lastPollError: '', process: { platform: 'linux' }, desktopAppearance: {}, iconPath: 'icon' });
+  vm.runInContext(source.slice(source.indexOf('function notify('), source.indexOf('function closeMailReminderAlerts')), context);
+  context.notify('mail', 'Title', 'Body', { view: 'mail', id: 'm', sessionId: 'alice' });
+  shown[0].handlers.click(); assert.deepEqual(revealed, [{ view: 'mail', id: 'm', sessionId: 'alice' }]);
+  context.client = { syncId: 'bob' }; shown[0].handlers.click(); assert.equal(revealed.length, 1);
+  assert.match(source, /notify\('meeting', [\s\S]{0,400}sessionId: active\.syncId/);
 });
 test('persistent preview queue is bounded and replaces duplicates without replaying old entries', () => {
   const vm = require('node:vm'), source = fs.readFileSync(path.join(__dirname, '../desktop/main.cjs'), 'utf8');
@@ -168,6 +179,11 @@ test('common intervals apply to every eligible meeting and individual schedules 
   assert.deepEqual(t.reminders(events, 15, now + 20 * 60000, overrides, [30, 5]).map(e => e.id), ['b']);
   assert.deepEqual(t.reminders(events, 15, now + 25 * 60000, overrides, [30, 5]).map(e => e.id), ['a']);
   assert.deepEqual(new NotificationTracker().reminders(events, 15, now, [], []), []);
+  // An empty shared selection falls back to each meeting's own lead time instead of silencing reminders.
+  const soon = new Date(now + 10 * 60000).toISOString();
+  const fallback = { id: 'fallback', start: soon, hasReminderSettings: true, reminderSet: true, reminder: 30 };
+  assert.deepEqual(new NotificationTracker().reminders([fallback], 15, now, [], []).map(e => e.id), ['fallback']);
+  assert.deepEqual(new NotificationTracker().reminders([{ id: 'quiet', start: new Date(now + 30 * 60000).toISOString() }], 15, now, [], []), []);
   for (const event of [{ ...events[0], allDay: true }, { ...events[0], cancelled: true }, { ...events[0], response: 'Declined' }]) assert.equal(t.reminders([event], 15, now, [], [30]).length, 0);
   assert.deepEqual(preferences({ meetingMinutes: [5, 30, 5] }).meetingMinutes, [30, 5]);
   assert.equal(preferences({ meetingMinutes: [-1] }).meetingMinutes, null);

@@ -48,6 +48,33 @@ function colleagueTeamModal(team) {
   });
 }
 
+function colleagueTagsModal(email) {
+  const people = colleagues();
+  const target = people.find(person => person.email.toLowerCase() === String(email).toLowerCase());
+  if (!target) return;
+  const account = state.account, key = colleaguesKey(), saved = localPreferences.getItem(key);
+  modal(tr('Теги коллеги'), target.name || target.email, `<form id="colleague-tags-form">
+    <label class="field"><span>${tr('Теги')}</span><textarea name="tags" rows="3" maxlength="600" placeholder="${tr('Например: руководитель, Москва')}" autocomplete="off" autofocus>${esc((target.tags || []).join(', '))}</textarea></label>
+    <p class="form-note">${tr('Разделяйте теги запятыми или переносами строк. По ним работают поиск и подсказки получателей.')}</p>
+    ${formError()}<div class="modal-footer"><button class="primary" type="submit">${tr('Сохранить')}</button></div>
+  </form>`);
+  const form = $('#colleague-tags-form');
+  form?.addEventListener('submit', event => {
+    event.preventDefault();
+    void submitForm(form, async data => {
+      if (account !== state.account || key !== colleaguesKey()) throw new Error(tr('Сессия аккаунта завершена'));
+      if (saved !== localPreferences.getItem(key)) throw new Error(tr('Список коллег изменился. Откройте теги заново.'));
+      const raw = String(data.tags || '').split(/[,;\n]/).map(tag => tag.trim().replace(/\s+/g, ' ')).filter(Boolean);
+      if (raw.length > colleagueTagLimit || raw.some(tag => tag.length > colleagueTagLength)) throw new Error(tr('Можно добавить до 12 тегов длиной до 40 символов каждый.'));
+      const tags = normalizeColleagueTags(raw);
+      await saveColleagues(people.map(person => person.email.toLowerCase() === target.email.toLowerCase() ? { ...person, tags } : person));
+      if (account !== state.account || key !== colleaguesKey() || !form.isConnected) return;
+      $('#modal').close();
+      renderColleagues();
+    });
+  });
+}
+
 // Directory suggestions use the same Exchange GAL lookup as participant inputs.
 document.addEventListener('DOMContentLoaded', () => {
   const input = $('#search'), form = $('#search-form'), box = document.createElement('div');
@@ -58,7 +85,8 @@ document.addEventListener('DOMContentLoaded', () => {
   function show(people, note = '') {
     results = people; active = -1;
     const pinned = new Set(colleagues().map(person => person.email.toLowerCase()));
-    box.innerHTML = people.map((person, index) => `<div class="people-suggestion">${avatar(person.name || person.email, index, person.email)}<button type="button" data-person-select="${index}"><strong>${esc(person.name || person.email)}</strong><small>${esc(person.email)}</small></button><button type="button" class="secondary" data-person-pin="${index}" ${pinned.has(person.email.toLowerCase()) ? 'disabled' : ''} aria-label="${tr("Добавить в коллеги:")} ${esc(person.name || person.email)}">${pinned.has(person.email.toLowerCase()) ? tr('В коллегах') : tr('+ В коллеги')}</button></div>`).join('') + (note ? `<p class="recipient-note" role="status">${esc(note)}</p>` : '');
+    const tagsOf = person => Array.isArray(person.tags) && person.tags.length ? ` · ${person.tags.join(' · ')}` : '';
+    box.innerHTML = people.map((person, index) => `<div class="people-suggestion">${avatar(person.name || person.email, index, person.email)}<button type="button" data-person-select="${index}"><strong>${esc(person.name || person.email)}</strong><small>${esc(person.email)}${esc(tagsOf(person))}</small></button><button type="button" class="secondary" data-person-pin="${index}" ${pinned.has(person.email.toLowerCase()) ? 'disabled' : ''} aria-label="${tr("Добавить в коллеги:")} ${esc(person.name || person.email)}">${pinned.has(person.email.toLowerCase()) ? tr('В коллегах') : tr('+ В коллеги')}</button></div>`).join('') + (note ? `<p class="recipient-note" role="status">${esc(note)}</p>` : '');
     box.hidden = false; input.setAttribute('aria-expanded', 'true');
   }
   async function select(index) { const person = results[index]; if (!person) return; input.value = person.email; state.query = person.email; hide(); await loadView(); }
@@ -67,12 +95,13 @@ document.addEventListener('DOMContentLoaded', () => {
     if (state.view !== 'contacts' || !ready()) return;
     input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-haspopup', 'dialog'); input.setAttribute('aria-controls', box.id); input.autocomplete = 'off';
     const query = input.value.trim(); if (query.length < 2 || query.length > 254) return;
-    const local = state.demo ? window.asterDemo.contacts : [...colleagues(), ...state.contacts];
+    const saved = colleagues();
+    const local = state.demo ? window.asterDemo.contacts.map(person => saved.find(colleague => colleague.email.toLowerCase() === person.email.toLowerCase()) || person) : [...saved, ...state.contacts];
     show(window.asterRecipients.matches(local, query), tr('Поиск в каталоге…'));
     const current = sequence, fingerprint = accountKey();
     timer = setTimeout(async () => {
       try {
-        const result = state.demo ? { items: window.asterRecipients.matches(window.asterDemo.directory, query) } : await api('contacts', { query });
+        const result = state.demo ? { items: window.asterRecipients.matches(window.asterDemo.directory.map(person => saved.find(colleague => colleague.email.toLowerCase() === person.email.toLowerCase()) || person), query) } : await api('contacts', { query });
         if (sequence !== current || accountKey() !== fingerprint || state.view !== 'contacts' || input.value.trim() !== query) return;
         const found = window.asterRecipients.matches([...result.items, ...window.asterRecipients.matches(local, query)], '');
         show(found, found.length ? '' : tr('Совпадений не найдено'));

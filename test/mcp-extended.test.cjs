@@ -158,3 +158,102 @@ test('sender rules can mark read, move or combine actions without touching an Ou
   const f = fixture(); f.client.createMailRule = async input => { assert.equal(input.markRead, true); assert.equal(input.folder, undefined); return true; };
   assert.equal(await f.call('create_rule', { sessionId, ...basic, markRead: true }), true);
 });
+test('extended mail actions flag and importance one message at a time and stop after an uncertain write', async () => {
+  const f = fixture(), calls = [];
+  let count = 0;
+  f.client.change = async input => { calls.push(input); if (++count === 2) throw new Error('Lost response'); return true; };
+  const flagged = await f.call('mail_action', { sessionId, action: 'flag', refs: [{ id: 'a', changeKey: 'one' }, { id: 'b', changeKey: 'two' }, { id: 'c', changeKey: 'three' }] });
+  assert.deepEqual(flagged.results, [
+    { id: 'a', status: 'done' },
+    { id: 'b', status: 'uncertain', error: 'Inspect the mailbox before another attempt. Nothing was retried.' },
+    { id: 'c', status: 'skipped' },
+  ]);
+  assert.deepEqual(calls.map(call => [call.ref.id, call.field, call.value]), [['a', 'Flag', true], ['b', 'Flag', true]]);
+  assert.equal(f.writes.length, 2);
+  f.client.change = async input => { calls.push(input); return true; };
+  await f.call('mail_action', { sessionId, action: 'normal', refs: [{ id: 'x' }] });
+  assert.deepEqual(calls.at(-1), { ref: { id: 'x' }, field: 'Importance', value: 'Normal' });
+  await assert.rejects(f.call('mail_action', { sessionId, action: 'read', refs: [{ id: 'x' }, { id: 'x' }] }), /distinct/);
+});
+
+test('extended client and module tools map to whitelisted host operations only', async () => {
+  const f = fixture();
+  await f.call('join_meeting', { sessionId, id: 'meeting-1' });
+  assert.deepEqual(f.invokes.at(-1), { operation: 'joinEvent', input: { id: 'meeting-1' } });
+  f.host.invoke = async (operation, input) => { f.invokes.push({ operation, input }); return operation === 'mailReminders' ? { reminders: [] } : operation === 'mailReminderSubjects' ? { subjects: {} } : { operation }; };
+  assert.deepEqual(await f.call('get_mail_reminders', { sessionId }), { reminders: [], subjects: {} });
+  assert.deepEqual(f.invokes.slice(-2).map(item => item.operation), ['mailReminders', 'mailReminderSubjects']);
+  await f.call('get_waiting_replies', { sessionId, refresh: true });
+  assert.equal(f.invokes.at(-1).operation, 'refreshWaitingReplies');
+  await f.call('get_waiting_replies', { sessionId });
+  assert.equal(f.invokes.at(-1).operation, 'waitingReplies');
+  await f.call('set_meeting_reminders', { sessionId, id: 'meeting-1', start: '2026-11-02T09:00:00Z', minutes: [10], custom: true });
+  assert.equal(f.invokes.at(-1).operation, 'saveMeetingReminders');
+  assert.deepEqual(f.invokes.at(-1).input.ref, { id: 'meeting-1' });
+  await f.call('list_modules');
+  assert.equal(f.invokes.at(-1).operation, 'moduleCatalog');
+  await f.call('manage_module', { id: 'mod', action: 'enable' });
+  assert.deepEqual(f.invokes.at(-1), { operation: 'moduleConfigure', input: { id: 'mod', enabled: true } });
+  await f.call('manage_module', { id: 'mod', action: 'disable' });
+  assert.deepEqual(f.invokes.at(-1).input, { id: 'mod', enabled: false });
+  await f.call('manage_module', { id: 'mod', action: 'remove' });
+  assert.deepEqual(f.invokes.at(-1), { operation: 'moduleRemove', input: { id: 'mod', enabled: false } });
+  await f.call('run_module_command', { id: 'mod', command: 'open', input: { value: 1 } });
+  assert.deepEqual(f.invokes.at(-1), { operation: 'moduleInvoke', input: { id: 'mod', command: 'open', input: { value: 1 } } });
+  await f.call('set_signature', { sessionId, signature: 'Fictional', sync: false });
+  assert.equal(f.approvals.length, 0);
+  await assert.rejects(f.call('run_module_command', { id: 'mod', command: 'open', input: 'not-an-object' }), /arguments/);
+});
+
+test('colleague tags are bounded in the MCP schema and passed through to the local profile', async () => {
+  const f = fixture(), calls = [];
+  f.host.local = async (name, input, guard) => { guard(); calls.push([name, input]); if (name === 'get_colleagues') return [{ name: 'Анна', email: 'anna@example.test', tags: ['Руководитель'] }]; return true; };
+  const people = [{ name: 'Анна', email: 'anna@example.test', company: 'Продукт', tags: ['Руководитель', 'Москва'] }];
+  await f.call('set_colleagues', { sessionId, people });
+  assert.deepEqual(calls[0], ['set_colleagues', { sessionId, people }]);
+  assert.deepEqual(await f.call('get_colleagues', { sessionId }), [{ name: 'Анна', email: 'anna@example.test', tags: ['Руководитель'] }]);
+  await assert.rejects(f.call('set_colleagues', { sessionId, people: [{ name: 'Анна', email: 'anna@example.test', tags: Array.from({ length: 13 }, (_, i) => 'tag' + i) }] }), /Invalid message selection/);
+  await assert.rejects(f.call('set_colleagues', { sessionId, people: [{ name: 'Анна', email: 'anna@example.test', team: 'Продукт' }] }), /Invalid tool arguments/);
+  await assert.rejects(f.call('set_colleagues', { sessionId, people: [{ name: 'Анна', email: 'anna@example.test', tags: ['line\u0001break'] }] }), /Invalid string argument/);
+});
+test('extended meeting actions require fresh versions and route only through calendar operations', async () => {
+  const f = fixture();
+  f.client.eventDetails = async input => ({ id: input.id, changeKey: 'current-key', title: 'Planning', isOrganizer: true, cancelled: false, canReply: true, forwardAllowed: true, forwardingAllowed: true, organizer: { email: 'self@example.test' }, attendees: [{ email: 'anna@example.test' }, { email: 'bob@example.test' }], start: '2026-11-02T09:00:00Z', end: '2026-11-02T10:00:00Z' });
+  f.client.eventConflicts = async ref => ({ conflict: false, checked: ref });
+  f.client.contentImages = async input => ({ images: {}, block: input.kind });
+  f.client.respond = async input => input;
+  f.client.removeEvent = async input => input;
+  const messages = [];
+  f.client.eventMessage = async input => { messages.push(input); return input; };
+  assert.deepEqual(await f.call('meeting_conflicts', { sessionId, id: 'meeting-1' }), { conflict: false, checked: { ref: { id: 'meeting-1' } } });
+  assert.deepEqual(await f.call('get_content_images', { sessionId, sourceId: 'meeting-1', sourceKind: 'meeting' }), { images: {}, block: 'event' });
+  assert.deepEqual(await f.call('respond_meeting', { sessionId, id: 'meeting-1', scope: 'single', response: 'tentative' }), { ref: { id: 'meeting-1' }, scope: 'single', response: 'TentativelyAcceptItem' });
+  await assert.rejects(f.call('remove_meeting', { sessionId, id: 'meeting-1', scope: 'single', expectedChangeKey: 'stale-key' }), /Meeting changed/);
+  assert.deepEqual(await f.call('remove_meeting', { sessionId, id: 'meeting-1', scope: 'single', expectedChangeKey: 'current-key' }), { ref: { id: 'meeting-1' }, scope: 'single', expectedChangeKey: 'current-key' });
+  await assert.rejects(f.call('message_meeting', { sessionId, id: 'meeting-1', scope: 'single', kind: 'forward', to: [], body: 'FYI' }), /получател/);
+  await f.call('message_meeting', { sessionId, id: 'meeting-1', scope: 'single', kind: 'reply-all', body: 'Thanks' });
+  assert.deepEqual(messages.at(-1), { ref: { id: 'meeting-1' }, scope: 'single', kind: 'reply-all', body: 'Thanks', to: '' });
+  assert.equal(f.approvals.length, 0);
+});
+
+test('extended reads and contacts use the live account session and reject unknown owners', async () => {
+  const f = fixture();
+  f.client.contacts = async input => ({ people: [{ email: 'anna@example.test' }], query: input.query, offset: input.offset });
+  f.client.personPhoto = async input => ({ type: 'image/png', email: input.email });
+  f.client.createContact = async input => ({ id: 'c1', ...input });
+  f.client.search = async input => { f.serverSearch = input; return { items: [{ id: 'mail-1', subject: 'Invoice', from: { email: 'anna@example.test' }, to: [{ email: 'self@example.test' }], cc: [], isDraft: false }], more: false }; };
+  const originalCall = f.client.call.bind(f.client);
+  f.client.call = async () => ({ Items: [{ ItemId: { Id: 'mail-1', ChangeKey: 'ck' }, Subject: 'Invoice', From: { EmailAddress: 'anna@example.test' }, ToRecipients: [{ EmailAddress: 'self@example.test' }], CcRecipients: [], IsDraft: false, DateTimeReceived: '2026-11-02T09:00:00Z' }] });
+  assert.deepEqual(await f.call('search_contacts', { sessionId, query: '  anna  ', offset: 5 }), { people: [{ email: 'anna@example.test' }], query: '  anna  ', offset: 5 });
+  assert.deepEqual(await f.call('contact_photo', { sessionId, email: 'anna@example.test' }), { type: 'image/png', email: 'anna@example.test' });
+  assert.deepEqual(await f.call('create_contact', { sessionId, name: 'Anna', email: 'anna@example.test' }), { id: 'c1', sessionId, name: 'Anna', email: 'anna@example.test' });
+  await assert.rejects(f.call('create_contact', { sessionId, name: 'Anna', email: 'not-an-address' }), /адрес|address|email/i);
+  f.client.owaOnly = true;
+  const history = await f.call('contact_history', { sessionId, email: 'anna@example.test', offset: 0 });
+  assert.equal(history.items.length, 1);
+  f.client.owaOnly = false; f.client.call = originalCall;
+  await assert.rejects(f.call('contact_history', { sessionId, email: 'anna@example.test', offset: 200 }), /Некорректн|Invalid/i);
+  assert.deepEqual(await f.call('get_identity', { sessionId }), { email: 'self@example.test', emails: ['self@example.test'] });
+  await assert.rejects(f.call('read_attachment', { sessionId, sourceId: 'source', attachmentId: 'source-file', offset: 99, length: 1 }), /offset exceeds/);
+  await assert.rejects(f.call('attachment_action', { sessionId, action: 'open', sourceId: 'source', sourceKind: 'mail', attachmentId: 'source-file', handle: 'also' }), /Choose one attachment source/);
+});

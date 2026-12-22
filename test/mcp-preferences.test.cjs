@@ -72,6 +72,23 @@ test('invalid MCP preference never enables access and write failures leave the p
   assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), { enabled: true, modes: mcpPermissions.defaults });
   assert.deepEqual(await fs.readdir(f.directory), ['mcp-preferences.json']);
 });
+test('source-launch flag enables MCP for that launch only and a packaged build ignores it', async t => {
+  const f = await fixture(t), file = path.join(f.directory, 'mcp-preferences.json');
+  assert.equal(await f.create().restoreMcp(false, true, ['aster', '--mcp']), false);
+  assert.equal(f.starts(), 0);
+  assert.deepEqual(await fs.readdir(f.directory), []);
+  const unpacked = f.create();
+  assert.equal(await unpacked.restoreMcp(false, false, ['aster', '--mcp']), true);
+  assert.equal(unpacked.mcpEnabled, true);
+  assert.equal(f.starts(), 1);
+  assert.deepEqual(await fs.readdir(f.directory), []);
+  await unpacked.setMcpMode('send', 'confirm');
+  assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), { enabled: false, modes: { ...mcpPermissions.defaults, send: 'confirm' } });
+  assert.equal(await f.create().loadMcpEnabled(), false);
+  const manual = f.create();
+  assert.equal(await manual.restoreMcp(true, true, ['aster']), true);
+  assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')).enabled, true);
+});
 test('legacy grants migrate to read-only and unrestricted sending changes only after the warning is accepted', async t => {
   const f = await fixture(t), context = f.create(), file = path.join(f.directory, 'mcp-preferences.json');
   await fs.writeFile(file, '{"enabled":true}');

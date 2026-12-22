@@ -1,18 +1,15 @@
 const test = require('node:test');
-test('mail search compares received dates in the configured time zone across DST boundaries', () => {
+test('mail search compares received dates in UTC across day boundaries and DST changes', () => {
   const assert = require('node:assert/strict');
   const search = require('../src/mail-search.js');
   const date = '2026-03-29', criteria = { start: date, end: date };
-  for (const [zone, before, first, last, after] of [
-    ['Europe/Moscow', '2026-03-28T20:59:59Z', '2026-03-28T21:00:00Z', '2026-03-29T20:59:59Z', '2026-03-29T21:00:00Z'],
-    ['Europe/Berlin', '2026-03-28T22:59:59Z', '2026-03-28T23:00:00Z', '2026-03-29T21:59:59Z', '2026-03-29T22:00:00Z'],
-    ['America/Los_Angeles', '2026-03-29T06:59:59Z', '2026-03-29T07:00:00Z', '2026-03-30T06:59:59Z', '2026-03-30T07:00:00Z'],
-  ]) {
-    assert.deepEqual([before, first, last, after].map(date => search.matchesDate(date, criteria, zone)), [false, true, true, false]);
+  for (const zone of ['UTC', 'Europe/Moscow', 'Europe/Berlin', 'America/Los_Angeles']) {
+    assert.deepEqual(['2026-03-28T23:59:59Z', '2026-03-29T00:00:00Z', '2026-03-29T23:59:59Z', '2026-03-30T00:00:00Z'].map(stamp => search.matchesDate(stamp, criteria, zone)), [false, true, true, false]);
   }
-  for (const stamp of ['2026-10-25T00:30:00Z', '2026-10-25T01:30:00Z']) {
+  for (const stamp of ['2026-10-25T00:30:00Z', '2026-10-25T01:30:00Z', '2026-10-25T23:30:00Z']) {
     assert.equal(search.matchesDate(stamp, { start: '2026-10-25', end: '2026-10-25' }, 'Europe/Berlin'), true);
   }
+  assert.equal(search.matchesDate('2026-03-29T00:00:00Z', { start: '', end: '2026-03-28' }, 'Europe/Berlin'), false);
   assert.equal(search.query(criteria, { padDates: true }), 'received:03/27/2026..03/31/2026');
 });
 const assert = require('node:assert/strict');
@@ -117,8 +114,8 @@ test('date search skips filtered candidate pages without losing the raw Exchange
   const context = renderer({ timeZone: 'Europe/Moscow', window: { asterMailSearch: S },
     api: async (_operation, data) => {
       calls.push(data);
-      return data.offset ? { items: [{ date: '2026-03-28T21:00:00Z' }], nextOffset: 3, more: true } :
-        { items: [{ date: '2026-03-28T20:59:59Z' }], nextOffset: 2, more: true };
+      return data.offset ? { items: [{ date: '2026-03-29T00:00:00Z' }], nextOffset: 3, more: true } :
+        { items: [{ date: '2026-03-28T23:59:59Z' }], nextOffset: 2, more: true };
     },
   });
   const criteria = { start: '2026-03-29', end: '2026-03-29', folder: 'inbox' };

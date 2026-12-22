@@ -1,13 +1,21 @@
 const P = require('./protocol.cjs');
 const tr = require('../src/i18n.js').text;
 
-function uncertainSend(error, message, metadata = {}) {
+function writeError(error, message, metadata) {
   const failure = new Error(message, { cause: error });
-  if (!['ErrorAccessDenied', 'ErrorInvalidRecipients', 'ErrorMessageSizeExceeded'].includes(error.code) &&
-      !(error.status >= 400 && error.status < 500 && error.status !== 408)) {
+  if (metadata !== undefined &&
+      !['ErrorAccessDenied', 'ErrorInvalidRecipients', 'ErrorMessageSizeExceeded'].includes(error?.code) &&
+      !(error?.status >= 400 && error?.status < 500 && error.status !== 408)) {
     failure.sendOutcome = metadata;
   }
+  if (error?.connectionError === true) failure.connectionError = true;
+  if (error?.code !== undefined) failure.code = error.code;
+  if (error?.status !== undefined) failure.status = error.status;
   return failure;
+}
+
+function uncertainSend(error, message, metadata = {}) {
+  return writeError(error, message, metadata);
 }
 
 async function check(client, input, guard) {
@@ -50,4 +58,4 @@ async function check(client, input, guard) {
   return { status: candidates.length ? 'candidates' : drafts.status === 'fulfilled' ? 'notFound' : 'failed', candidates: candidates.length, draftPresent };
 }
 
-module.exports = { check, uncertainSend };
+module.exports = { check, uncertainSend, writeError };

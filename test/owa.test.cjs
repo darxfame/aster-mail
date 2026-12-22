@@ -353,6 +353,25 @@ test('OWA contact photos use the authenticated origin and validate the returned 
   assert.equal(url.searchParams.get('email'), 'person@example.test');
   assert.equal(calls[0].options.followRedirects, false);
 });
+test('attachment requests keep the canary in the URL but expose only a status error to callers', async () => {
+  const { client, calls } = mock(() => ({ status: 500, buffer: Buffer.alloc(0) }));
+  client.owaOnly = true;
+  await assert.rejects(client.attachment('private/attachment-id?x=1'), error => {
+    assert.equal(error.message, 'Вложение: HTTP 500. Обновите подключение и попробуйте снова.');
+    assert.doesNotMatch(error.message, /test-canary|mail\.example\.com|attachment-id/);
+    assert.equal(error.status, undefined);
+    return true;
+  });
+  const url = new URL(calls[0].url);
+  assert.equal(url.origin, 'https://mail.example.com');
+  assert.equal(url.pathname, '/owa/service.svc/s/GetFileAttachment');
+  assert.equal(url.searchParams.get('X-OWA-CANARY'), 'test-canary');
+  assert.equal(url.searchParams.get('id'), 'private/attachment-id?x=1');
+  const expired = mock(() => ({ status: 440, buffer: Buffer.alloc(0) }));
+  expired.client.owaOnly = true;
+  await assert.rejects(expired.client.attachment('file-id'), /HTTP 440/);
+  assert.equal(expired.client.canary, null);
+});
 test('contacts and directory search normalize separately', async () => {
   const { client } = mock((_url, options) => options.headers.SOAPAction?.includes('ResolveNames') ? { status: 200, text: soapOK('<ResolutionSet IncludesLastItemInRange="true"><Resolution><Mailbox><Name>Anna</Name><EmailAddress>a@example.com</EmailAddress><RoutingType>SMTP</RoutingType></Mailbox></Resolution></ResolutionSet>') } : ok({ ResponseMessages: { Items: [{ RootFolder: { Items: [{ ItemId: { Id: 'c1' }, DisplayName: 'Alex', EmailAddresses: [{ Value: 'alex@example.com' }] }], IncludesLastItemInRange: true } }] } }));
   assert.equal((await client.contacts({})).items[0].email, 'alex@example.com');

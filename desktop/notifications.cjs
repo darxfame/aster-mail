@@ -53,7 +53,7 @@ class NotificationTracker {
       const start = new Date(event.start).getTime();
       // Grace allows the first poll after waking from sleep to remind about a meeting just started.
       if (!Number.isFinite(start) || start < now - 60000) return false;
-      const due = (custom ? custom.minutes : common || [lead]).filter(n => start <= now + n * 60000);
+      const due = (custom ? custom.minutes : common?.length ? common : [lead]).filter(n => start <= now + n * 60000);
       let fresh = false;
       for (const n of due) {
         const key = `${event.id}:${start}:${n}`;

@@ -107,6 +107,17 @@ test('participant suggestions match Latin email prefixes and Russian names and e
   assert.deepEqual(R.matches([anna], 'ан'), [anna]);
   assert.deepEqual(R.matches([anna], 'AN', ['ANNA@example.com']), []);
 });
+test('colleague tags match suggestions and stay visible without changing the name label', async () => {
+  const tagged = { name: 'Анна', email: 'anna@example.com', tags: ['Руководитель продукта', 'Москва'] };
+  assert.deepEqual(R.matches([tagged], 'руковод'), [tagged]);
+  assert.deepEqual(R.matches([tagged], 'МОСК'), [tagged]);
+  assert.deepEqual(R.matches([tagged], 'дизайнер'), []);
+  const h = renderer('to', async () => ({ items: [] }), [tagged]);
+  h.input.value = 'руковод'; h.input.selectionStart = 7;
+  h.search(); await h.flush();
+  assert.match(h.box.innerHTML, /<strong>Анна<\/strong>/);
+  assert.match(h.box.innerHTML, /Руководитель продукта · Москва/);
+});
 test('programmatic changes to an unfocused role hide its suggestions', async () => {
   const h = renderer('optionalAttendees', async () => ({ items: [] }));
   h.search(); assert.equal(h.box.hidden, false);

@@ -41,7 +41,7 @@ Module source SHALL never be required or evaluated in main, preload or Node; mod
 
 ### Requirement: Capability-declared broker access
 
-The host SHALL expose broker RPC only for capabilities and methods declared in the manifest, SHALL enforce limits on RPC size, concurrency, rate and duration, SHALL reject stale or foreign senders, and SHALL give modules no ability to send mail or invitations or edit saved meetings.
+The host SHALL expose broker RPC only for capabilities and methods declared in the manifest, SHALL enforce limits on RPC size, concurrency, rate and duration, SHALL reject stale or foreign senders, and SHALL give modules no ability to send mail or invitations or edit saved meetings. User-gesture-gated broker methods SHALL require a separate user-gesture confirmation recorded by the main-process IPC handler for the main frame, not just a truthy command or mount context.
 
 #### Scenario: Undeclared capability call is denied
 
@@ -60,7 +60,7 @@ The host SHALL expose broker RPC only for capabilities and methods declared in t
 
 ### Requirement: Brokered network uses an isolated session and HTTPS origins
 
-Module network requests SHALL go through the host broker in a session separate from Exchange cookies and credentials, SHALL be limited to declared HTTPS origins and declared `x-*` headers, SHALL not follow redirects or retry, and SHALL return bounded JSON responses with safe error codes.
+Module network requests SHALL go through the host broker in a session separate from Exchange cookies and credentials, SHALL be limited to declared HTTPS origins and declared `x-*` headers, SHALL not follow redirects or retry, and SHALL return bounded JSON responses with safe error codes. Network origins requesting host authority SHALL require a user-gesture confirmation; declared private or loopback origins remain permitted because modules are pre-approved by the public catalog.
 
 #### Scenario: Undeclared origin is refused
 
@@ -95,6 +95,11 @@ The host SHALL install and enable a package only after an explicit user action t
 
 - **WHEN** no Exchange account is connected
 - **THEN** module catalog, installation and module-owned settings still work while Exchange SDK calls fail until login
+
+#### Scenario: Approved catalog install passes the verified digest
+
+- **WHEN** an installation runs from an explicit Connect click on an approved catalog card
+- **THEN** the module host receives the verified package digest for the install and the installed record matches that digest
 
 ### Requirement: Theme packages are declarative palettes
 
@@ -137,3 +142,22 @@ Service integrations, provider-specific authentication and protocols SHALL live 
 
 - **WHEN** the application starts in production
 - **THEN** the synthetic `examples/modules/sandbox-demo` package is not installed or enabled automatically
+
+### Requirement: User gesture gate for sensitive module actions
+
+The host SHALL record a separate user-gesture confirmation only in the main-window main-frame IPC handler for an explicit user action, and SHALL check that flag for `network.requestOrigin`, `auth.signOut` and module sign-in; a command or mount context alone SHALL NOT satisfy the gate.
+
+#### Scenario: Command context alone does not satisfy the gesture gate
+
+- **WHEN** a module invokes `network.requestOrigin` or `auth.signOut` from a command, mount or `invoke` entry with a truthy context but no fresh main-frame gesture
+- **THEN** the host rejects the call
+
+#### Scenario: Main-frame gesture authorizes the gate
+
+- **WHEN** the user triggers the module action from the main window main frame and the module then requests an optional origin or signs out
+- **THEN** the gate passes for that action only, subject to the origin declaration and optional-origin confirmation checks
+
+#### Scenario: View command cannot bypass the gesture gate
+
+- **WHEN** a module view tries to call a gesture-gated broker method without a main-frame gesture
+- **THEN** the host rejects the call even though the view has a mount context

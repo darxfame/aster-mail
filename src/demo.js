@@ -30,10 +30,10 @@ window.asterDemo = (() => {
     { id: 'demo-overlap-2', title: 'Проверка макетов', start: at(0, 10, 20), end: at(0, 10, 50), location: 'Дизайн' },
   );
   const contacts = [
-    { id: 'c1', name: 'Анна Смирнова', email: 'anna@example.com', company: 'Продуктовая команда', phone: '+7 000 000-00-01' },
-    { id: 'c2', name: 'Михаил Волков', email: 'mikhail@example.com', company: 'Разработка', phone: '+7 000 000-00-02' },
-    { id: 'c3', name: 'Елена Козлова', email: 'elena@example.com', company: 'Дизайн', phone: '' },
-    { id: 'c4', name: 'Дмитрий Соколов', email: 'dmitry@example.com', company: 'Продуктовая команда', phone: '' },
+    { id: 'c1', name: 'Анна Смирнова', email: 'anna@example.com', company: 'Продуктовая команда', phone: '+7 000 000-00-01', tags: ['Руководитель продукта'] },
+    { id: 'c2', name: 'Михаил Волков', email: 'mikhail@example.com', company: 'Разработка', phone: '+7 000 000-00-02', tags: ['Разработчик'] },
+    { id: 'c3', name: 'Елена Козлова', email: 'elena@example.com', company: 'Дизайн', phone: '', tags: ['Дизайнер'] },
+    { id: 'c4', name: 'Дмитрий Соколов', email: 'dmitry@example.com', company: 'Продуктовая команда', phone: '', tags: ['Аналитик'] },
     { id: 'c5', name: 'Алексей Морозов', email: 'alex@example.com', company: 'Разработка', phone: '' },
     { id: 'c6', name: 'Команда поддержки', email: 'support@example.com', company: 'IT', phone: '' },
   ];

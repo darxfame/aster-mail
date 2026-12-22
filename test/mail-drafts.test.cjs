@@ -3,12 +3,12 @@ const assert = require('node:assert/strict');
 const { OWAClient } = require('../desktop/owa.cjs');
 const soap = body => `<Envelope><ResponseCode>NoError</ResponseCode>${body}</Envelope>`;
 const original = '<Message><ItemId Id="draft&amp;id" ChangeKey="old&amp;key"/><ItemClass>IPM.Note</ItemClass><IsDraft>true</IsDraft><Subject>Draft &amp; subject</Subject><Body BodyType="HTML">  &lt;p&gt;Full body&lt;/p&gt;  </Body><ToRecipients><Mailbox><Name>Anna</Name><EmailAddress>anna@example.com</EmailAddress></Mailbox></ToRecipients><CcRecipients><Mailbox><EmailAddress>cc@example.com</EmailAddress></Mailbox></CcRecipients><BccRecipients><Mailbox><EmailAddress>hidden@example.com</EmailAddress></Mailbox></BccRecipients><Attachments><FileAttachment><AttachmentId Id="retained"/><Name>logo.png</Name><Size>8</Size><ContentType>image/png</ContentType><ContentId>logo@example.com</ContentId><IsInline>true</IsInline></FileAttachment></Attachments></Message>';
-function fixture({raw = original, fail = '', update = '<Message><ItemId Id="draft&amp;id" ChangeKey="updated&amp;key"/></Message>', attached = '<FileAttachment><AttachmentId Id="new" RootItemId="draft&amp;id" RootItemChangeKey="attached&amp;key"/></FileAttachment>'} = {}) {
+function fixture({raw = original, fail = '', failure = new Error('Lost response'), update = '<Message><ItemId Id="draft&amp;id" ChangeKey="updated&amp;key"/></Message>', attached = '<FileAttachment><AttachmentId Id="new" RootItemId="draft&amp;id" RootItemChangeKey="attached&amp;key"/></FileAttachment>'} = {}) {
   const calls = [];
   const client = new OWAClient({ useEws: true, server:'https://mail.example.com'}, async (_url, options) => {
     const action = options.headers.SOAPAction.match(/\/([^/]+)"$/)[1];
     calls.push({action,body:options.body});
-    if (action === fail) throw new Error('Lost response');
+    if (action === fail) throw failure;
     return {status:200,text:soap(action === 'GetItem' ? raw : action === 'UpdateItem' ? update : action === 'CreateAttachment' ? attached : '')};
   },async ()=>'canary');
   client.canary = 'canary';
@@ -46,6 +46,18 @@ test('missing body and unresolved legacy recipients cannot be silently discarded
   for (const raw of [original.replace(/<Body BodyType="HTML">[\s\S]*?<\/Body>/,''),original.replace('<EmailAddress>hidden@example.com</EmailAddress>','<EmailAddress>/o=Example/ou=Users/cn=hidden</EmailAddress><RoutingType>EX</RoutingType>')]) {
     const {client,calls} = fixture({raw});
     await assert.rejects(client.editDraft({...values,action:'save'}),/Продолжите редактирование в OWA/);
+    assert.deepEqual(calls.map(call=>call.action),['GetItem']);
+  }
+});
+test('truncated draft items or bodies are rejected before any save or send', async () => {
+  const truncated = [
+    original.replace('<IsDraft>true</IsDraft>', '<IsDraft>true</IsDraft><IsTruncated>true</IsTruncated>'),
+    original.replace('<Body BodyType="HTML">', '<Body BodyType="HTML" IsTruncated="true">'),
+    original.replace('<Body BodyType="HTML">', '<Body BodyType="HTML"><IsTruncated>true</IsTruncated>'),
+  ];
+  for (const raw of truncated) for (const action of ['save', 'send']) {
+    const {client,calls} = fixture({raw});
+    await assert.rejects(client.editDraft({...values,action,attachments:[{name:'new.txt',content:'eA=='}]}),/Продолжите редактирование в OWA/);
     assert.deepEqual(calls.map(call=>call.action),['GetItem']);
   }
 });
@@ -108,6 +120,24 @@ test('lost mutation replies are never retried and always explain checking server
   const {client,calls} = fixture({fail:'GetItem'});
   await assert.rejects(client.editDraft({...values,action:'read'}),error=>error.message==='Lost response');
   assert.equal(calls.length,1);
+});
+test('EWS draft writes honor followRedirects and preserve transport metadata', async () => {
+  const {client,calls} = fixture();
+  const originalTransport = client.transport;
+  client.transport = async (url, options) => { calls.push({action:'transport',options}); return originalTransport(url, options); };
+  await client.editDraft({...values,action:'save'});
+  assert.ok(calls.some(call => call.action === 'transport' && call.options.followRedirects === false));
+  const redirected = fixture({fail:'SendItem',failure:Object.assign(new Error('EWS SendItem: HTTP 302'), { status: 302 })});
+  await assert.rejects(redirected.client.editDraft({...values,action:'send'}), error => {
+    assert.equal(error.status, 302);
+    return true;
+  });
+  const network = fixture({fail:'UpdateItem',failure:Object.assign(new Error('Lost response'), { status: 503, connectionError: true })});
+  await assert.rejects(network.client.editDraft({...values,action:'save'}), error => {
+    assert.equal(error.status, 503);
+    assert.equal(error.connectionError, true);
+    return true;
+  });
 });
 test('missing or mismatched server keys stop the next write instead of sending blindly', async () => {
   for (const options of [{update:'<Message><ItemId Id="draft&amp;id"/></Message>'},{attached:'<FileAttachment><AttachmentId RootItemId="another" RootItemChangeKey="new"/></FileAttachment>'},{attached:'<FileAttachment><AttachmentId RootItemId="draft&amp;id"/></FileAttachment>'}]) {

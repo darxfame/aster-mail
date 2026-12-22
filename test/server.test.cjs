@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { address, normalize, owaUrl } = require('../src/server.js');
 const { OWAClient } = require('../desktop/owa.cjs');
 test('HTTPS default adds scheme; custom URL preserves explicit port', () => {
-  assert.deepEqual(address('https', 'mail.example.com/owa/'), { server: 'https://mail.example.com', allowHttp: false });
+  assert.deepEqual(address('https', 'mail.example.com/owa/'), { server: 'https://mail.example.com' });
   assert.equal(address('custom', 'https://mail.example.com:8443/owa').server, 'https://mail.example.com:8443');
   assert.throws(() => address('http', 'mail.example.com'));
   assert.throws(() => address('custom', 'http://mail.example.com:8080'));

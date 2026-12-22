@@ -9,8 +9,8 @@ MCP даёт локальному агенту доступ к запущенн�
 ## Подключение
 
 1. Запустите Aster Mail, откройте **Настройки (шестерёнка) → MCP · Агенты**
-   и нажмите **Включить MCP**. В этом разделе есть инструкция и текущий статус. Доступ выключен по умолчанию. После включения ваш выбор сохраняется между запусками и обновлениями Aster, пока вы не выключите MCP вручную.
-   При запуске из исходников можно использовать `npm start -- --mcp`.
+   и нажмите **Включить MCP**. В этом разделе есть инструкция и текущий статус. Доступ выключен по умолчанию. После включения в настройках выбор сохраняется между запусками и обновлениями Aster, пока вы не выключите MCP вручную.
+   Флаг `--mcp` (`npm start -- --mcp`) работает только при запуске из исходников: в упакованной сборке он игнорируется, а при запуске из исходников включает MCP только на этот запуск и не сохраняется в настройках.
 2. Выберите **Claude Code / Desktop, Codex, DeepSeek Harness (dsh), Continue
    или Kilo Code**. Нажмите **Скопировать инструкцию для агента** и вставьте
    задачу из пяти строк в его чат. В ней уже есть настоящий путь, место
@@ -238,7 +238,7 @@ MCP предоставляет 61 инструментов. Их полные с
 | Черновики | `create_draft`, `read_draft`, `update_draft`, `send_draft` |
 | Статусы и папки | `mail_action`: прочитано/непрочитано, флаг, важность, архив/корзина; `folder_action`: прочитать всю папку, переименовать или переместить пользовательскую папку в корзину |
 | Вложения | `upload_attachment`, `select_attachments`, `release_attachment`, `read_attachment`, `attachment_action` |
-| Контакты | `get_identity`, `search_contacts`, `create_contact`, `contact_history`, `contact_photo`, `get_colleagues`, `set_colleagues` |
+| Контакты | `get_identity`, `search_contacts`, `create_contact`, `contact_history`, `contact_photo`, `get_colleagues`, `set_colleagues` (личные теги — до 12 на коллегу) |
 | Содержимое писем | `get_content_images`: проверенные inline/external изображения через изолированный транспорт клиента |
 | Встречи | `meeting_conflicts`, `respond_meeting`, `remove_meeting`, `message_meeting`, `join_meeting`, `set_meeting_reminders` |
 | Автоответы | `get_auto_replies`, `set_auto_replies` с текущей ревизией и проверкой политики Exchange |

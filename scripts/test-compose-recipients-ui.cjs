@@ -131,7 +131,10 @@ app.whenReady().then(async () => {
     assert.match(await js('composeData.editor.read().bodyHtml'), /background-color: rgb\(255, 240, 166\)/);
     await js("pickComposeColor('background-colors','custom')");
 
-    assert.equal(await js('document.querySelector("#recipient-field-cc").hidden && document.querySelector("#recipient-field-bcc").hidden'), true);
+    assert.equal(await js('!document.querySelector("#recipient-field-cc").hidden && !document.querySelector("#recipient-field-bcc").hidden'), true, 'Existing draft copies stay visible with their addresses');
+    assert.equal(await js('document.querySelector("[aria-controls=recipient-field-cc]").getAttribute("aria-expanded")'), 'true');
+    assert.equal(await js('document.querySelector("[aria-controls=recipient-field-bcc]").getAttribute("aria-expanded")'), 'true');
+    assert.match(await js('document.querySelector("[aria-controls=recipient-field-cc]").textContent'), /Скрыть копию · 2/);
     await entry('to', 'алекс');
     await js(`(() => { const input = document.querySelector('[data-participant-target=to]');
       for (const key of ['ArrowDown', 'Enter']) input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles:true, cancelable:true }));

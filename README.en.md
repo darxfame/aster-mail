@@ -20,7 +20,7 @@ without an Aster cloud or application telemetry.
   server drafts and detached editors. Encrypted local recovery restores unfinished
   messages after a crash.
   Emptying Trash soft-deletes messages and subfolders. Recovery depends on Exchange settings.
-- **Colleagues:** manually group pinned colleagues into teams in the account's encrypted local profile.
+- **Colleagues:** manually group pinned colleagues into teams in the account's encrypted local profile. Personal tags (role, city) live there too and are searchable in contacts and recipient suggestions.
 - **Calendar:** invitations, day/week/quarter views, colleague availability and common slots.
 - **Workflows:** quick replies, Exchange automatic replies, reply tracking and local mail reminders.
 - **macOS widget:** ongoing meetings, countdowns and the day schedule.
@@ -29,6 +29,10 @@ without an Aster cloud or application telemetry.
 - **MCP:** connect a local agent to mail search/read, folders, moves and rules,
   mail sending/replies/forwards, drafts and attachments, meeting operations,
   contacts, reminders, automatic replies, settings and installed module commands.
+  It is enabled explicitly: connection, mail read and calendar read are allowed by
+  default, other classes are denied; allowed sends and calendar operations run
+  without an extra Aster dialog and the agent/harness asks for authorization.
+  [Setup and limitations (Russian)](docs/MCP.md).
 
 ## Requirements and installation
 
@@ -90,8 +94,11 @@ Example requests: “Find mail from anna@example.com about the contract”,
 “Find an hour when Anna and I are free tomorrow and create a meeting after
 approval.” Availability checks and invitations require exact email addresses.
 
-Mail sends and calendar operations have no Aster confirmation; the agent/harness
-handles send authorization. Other writes retain approval in Aster. Moving a meeting's start without supplying
+Each MCP access class can be set to denied, ask for approval in Aster, or allowed.
+Allowed mail sends and calendar operations have no extra Aster confirmation; the
+agent/harness handles send authorization. In ask mode Aster shows its own approval
+dialog, including for folders, rules and moves. Switching the send, calendar,
+rules or automatic-replies class to allowed shows a warning. Moving a meeting's start without supplying
 an end preserves its duration; stale meeting versions cannot overwrite newer
 ones. Unknown availability is never free. An uncertain write must be checked
 in Exchange before another attempt.

@@ -22,7 +22,7 @@ The client SHALL support marking messages read or unread, toggling flag and sett
 
 ### Requirement: Move, archive and trash
 
-The client SHALL move messages to a chosen user folder, archive or Deleted Items using `MoveItem`, and SHALL NOT permanently delete messages.
+The client SHALL move messages to a chosen user folder, archive or Deleted Items using `MoveItem`, and SHALL NOT permanently delete messages. The main-process IPC boundary SHALL validate the target folder identifier and item reference before forwarding the request.
 
 #### Scenario: Move to user folder
 
@@ -33,6 +33,11 @@ The client SHALL move messages to a chosen user folder, archive or Deleted Items
 
 - **WHEN** any message deletion action is requested
 - **THEN** the message is moved to Deleted Items rather than permanently deleted
+
+#### Scenario: Invalid move target is rejected at IPC
+
+- **WHEN** a move request reaches the main process without a string item reference or with a missing or non-string target folder identifier
+- **THEN** the request is rejected before any Exchange request is made
 
 ### Requirement: Batch processing up to 100 messages
 
@@ -55,7 +60,7 @@ The client SHALL process read, unread, archive, trash and move actions for 1–1
 
 ### Requirement: Folder operations with system folder protection
 
-The client SHALL support creating, renaming and moving user folders to Deleted Items, marking all items in a folder read with read receipts suppressed, and emptying only the system Trash with soft delete and subfolder deletion, SHALL protect system folders by identity, and SHALL check the expected folder version before renaming or trashing.
+The client SHALL support creating, renaming and moving user folders to Deleted Items, marking all items in a folder read with read receipts suppressed, and emptying only the system Trash with soft delete and subfolder deletion, SHALL protect system folders by identity, and SHALL check the expected folder version before renaming or trashing. A failed folder write SHALL keep the underlying transport `connectionError`, `code` and HTTP `status` so connection health reflects the real cause.
 
 #### Scenario: System folder cannot be renamed or trashed
 
@@ -81,6 +86,11 @@ The client SHALL support creating, renaming and moving user folders to Deleted I
 
 - **WHEN** the folder version differs from the expected version before rename or trash
 - **THEN** the operation is rejected and asks the user to refresh the folder list
+
+#### Scenario: Folder write transport failure keeps its cause
+
+- **WHEN** a folder rename, move or empty request fails because the connection dropped or the server returned a status
+- **THEN** the reported error keeps `connectionError`, `code` and `status`, the operation is not repeated, and the account-scoped connection indicator reflects the failure
 
 ### Requirement: Rules for user-initiated folder creation from a message
 

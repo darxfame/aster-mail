@@ -39,7 +39,7 @@
   function matchesDate(value, { start, end }, timeZone) {
     if (!start && !end) return true;
     if (!Number.isFinite(Date.parse(value))) return false;
-    const day = time.wall(value, timeZone).slice(0, 10);
+    const day = new Date(value).toISOString().slice(0, 10);
     return (!start || day >= start) && (!end || day <= end);
   }
   function matches(message, input, timeZone) {

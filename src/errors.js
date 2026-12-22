@@ -1,12 +1,24 @@
 (function (root) {
   const tr = typeof module !== 'undefined' ? require('./i18n.js').text : root.asterI18n.text;
+  function isNative(error) {
+    return /^(?:TypeError|ReferenceError|SyntaxError|RangeError)$/.test(error?.name || '') || /\b(?:is not a function|is not defined|Cannot read|Cannot set|Unexpected token)\b/.test(String(error?.message || error || ''));
+  }
+  // A script that failed to load leaves its globals undefined; later native errors from that gap are not app failures.
+  const failedScripts = new Set();
+  if (typeof root.addEventListener === 'function') {
+    root.addEventListener('error', event => {
+      const node = event?.target;
+      if (node && node !== root && node.tagName === 'SCRIPT') failedScripts.add(node.src || 'script');
+    }, true);
+  }
+  function resourceFailed() { return failedScripts.size > 0; }
   function message(error, { operation = error?.operation || '', debug = false } = {}) {
     const raw = String(error?.message || error || '');
     if (error?.userFacing) return debug ? raw : raw.split(/\n(?:Технические сведения:|Technical details:)/)[0];
     const status = Number(error?.status || /\bHTTP\s+(\d{3})\b/.exec(raw)?.[1]);
     const code = /^Error[A-Za-z0-9]+$/.test(error?.code || '') ? error.code : /\bError[A-Z][A-Za-z0-9]+\b/.exec(raw)?.[0];
     const transport = /\bERR_[A-Z_]+\b/.exec(String(error?.code || '') + ' ' + raw)?.[0];
-    const native = /^(?:TypeError|ReferenceError|SyntaxError|RangeError)$/.test(error?.name || '') || /\b(?:is not a function|is not defined|Cannot read|Cannot set|Unexpected token)\b/.test(raw);
+    const native = isNative(error);
     const technical = status || code || native || transport || /^(?:OWA |EWS |Exchange:|Invalid |ENOENT|EACCES|EPERM)|\b(?:ChangeKey|CANARY)\b/.test(raw);
     if (!technical) return raw;
     let text;
@@ -39,5 +51,5 @@
     }
     return text;
   }
-  if (typeof module !== 'undefined') module.exports = { message }; else root.asterErrors = { message };
+  if (typeof module !== 'undefined') module.exports = { message, isNative, resourceFailed }; else root.asterErrors = { message, isNative, resourceFailed };
 })(typeof window === 'undefined' ? {} : window);

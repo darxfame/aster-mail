@@ -1,4 +1,4 @@
-let updateSnapshot = { installed: '0.2.83', status: 'idle', autoCheck: true, available: null, error: '' };
+let updateSnapshot = { installed: '0.2.84', status: 'idle', autoCheck: true, available: null, error: '' };
 const promptedUpdateVersions = new Set();
 let updatePromptsReady = false;
 let updateInstallAttempt = 0, updateOpening = false, updateCheckTimer;
@@ -46,7 +46,7 @@ function renderUpdates() {
   if (checkWaiting) updateCheckTimer = setTimeout(renderUpdates, Math.min(value.checkRetryAt - Date.now() + 10, 2147483647));
   status.innerHTML = `<p class="update-status" role="status">${esc(updateStatus(value))}</p>
     ${value.lastChecked ? `<p class="form-note">${tr("Последняя проверка:")} ${esc(new Date(value.lastChecked).toLocaleString(window.asterI18n.locale))}</p>` : ''}
-    ${value.status === 'downloading' ? `<progress max="100" value="${value.progress}" aria-label="${tr("Загрузка обновления")}"></progress>` : ''}`;
+    ${value.status === 'downloading' ? `<progress max="100" value="${Number.isFinite(Number(value.progress)) ? Math.max(0, Math.min(100, Number(value.progress))) : 0}" aria-label="${tr("Загрузка обновления")}"></progress>` : ''}`;
   const release = value.available;
   if (release?.notes) {
     // Keep the scrollable node mounted while download and retry status changes.

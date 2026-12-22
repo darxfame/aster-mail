@@ -16,6 +16,7 @@ notifications.json
 *.p12
 *.key
 *.pem
+ASTER-RELEASE-KEYS.md
 *.mobileprovision
 coverage/
 .tmp/

@@ -13,6 +13,44 @@
     return `<button type="button" popovertarget="${id}" title="${name}" aria-label="${name}">${caption} ▾</button><div class="highlight-palette" id="${id}" popover role="group" aria-label="${name}"><div class="highlight-swatches">${swatches}</div><button type="button" data-command="${command}" data-value="${reset}">∅ ${tr(resetLabel)}</button><label class="highlight-custom">${custom}<input type="color" aria-label="${custom}" data-command="${command}" value="${presets[0][0]}"></label></div>`;
   }
 
+  const plainBlockTags = new Set(['ADDRESS','ARTICLE','ASIDE','BLOCKQUOTE','CENTER','DIV','DL','DT','FIGURE','FOOTER','H1','H2','H3','H4','H5','H6','HEADER','HR','LI','MAIN','NAV','OL','P','PRE','SECTION','TABLE','TBODY','TD','TFOOT','TH','THEAD','TR','UL']);
+  function atPlainLineEdge(node, root, side) {
+    let current = node;
+    while (current && current !== root) {
+      let sibling = side === 'start' ? current.previousSibling : current.nextSibling;
+      while (sibling) {
+        if (sibling.nodeType === 1) {
+          if (sibling.tagName === 'BR' || plainBlockTags.has(sibling.tagName)) return true;
+          if (sibling.textContent || sibling.tagName === 'IMG') return false;
+        } else if (sibling.nodeType === 3 && sibling.nodeValue) return false;
+        sibling = side === 'start' ? sibling.previousSibling : sibling.nextSibling;
+      }
+      current = current.parentNode;
+      if (!current || current === root) return true;
+      if (plainBlockTags.has(current.tagName)) return true;
+    }
+    return true;
+  }
+  // The plain editor is pre-wrap, but the sent HTML must render the same after a server re-indents
+  // it between tags. Only text whose spacing depends on pre-wrap keeps it, on its own inline element.
+  function preservePlainWhitespace(root) {
+    for (const child of [...root.childNodes]) {
+      if (child.nodeType === 1) {
+        if (['BR', 'IMG', 'HR'].includes(child.tagName)) continue;
+        if (/^(?:normal|nowrap|pre-line)$/.test(child.style?.whiteSpace || '')) continue;
+        preservePlainWhitespace(child);
+      } else if (child.nodeType === 3) {
+        const value = child.nodeValue;
+        const edge = /^[ \t]/.test(value) && atPlainLineEdge(child, root, 'start') || /[ \t]$/.test(value) && atPlainLineEdge(child, root, 'end');
+        if (!/[ \t]{2,}|[\r\n\t]/.test(value) && !edge) continue;
+        const span = document.createElement('span');
+        span.style.whiteSpace = 'pre-wrap';
+        span.textContent = value;
+        child.replaceWith(span);
+      }
+    }
+  }
+
   function mount(target, text = '', { id = 'compose-body', label = tr('Сообщение'), html, preserveCidImages = false, pasteImages = false, inlineImages = [] } = {}) {
     const actions = [['bold',tr('Жирный'),'B'],['italic',tr('Курсив'),'I'],['underline',tr('Подчёркнутый'),'U'],['strikeThrough',tr('Зачёркнутый'),'S'],['insertUnorderedList',tr('Маркированный список'),'• ≡'],['insertOrderedList',tr('Нумерованный список'),'1. ≡'],['justifyLeft',tr('По левому краю'),'≡ ←'],['justifyCenter',tr('По центру'),'≡'],['justifyRight',tr('По правому краю'),'→ ≡'],['outdent',tr('Уменьшить отступ'),'←'],['indent',tr('Увеличить отступ'),'→'],['unlink',tr('Удалить ссылку'),'⌫ ↗'],['removeFormat',tr('Убрать форматирование'),'Tx']];
     const actionButton = ([command, label, caption]) => `<button type="button" data-command="${command}" title="${label}" aria-label="${label}">${caption}</button>`;
@@ -196,7 +234,9 @@
       },
       read(appendHtml = '', inlineFiles = []) {
         // Only images still in the editor are included in the outgoing message.
-        const source = previews.size ? editor.cloneNode(true) : editor;
+        // Plain messages are copied before rewriting their whitespace for the outgoing document.
+        const source = previews.size || html === undefined ? editor.cloneNode(true) : editor;
+        if (html === undefined) preservePlainWhitespace(source);
         const included = new Set();
         if (previews.size) for (const img of source.querySelectorAll('img')) {
           const image = previews.get(img.getAttribute('src'));
@@ -207,7 +247,7 @@
             included.add(image.contentId);
           }
         }
-        const content = `<div style="white-space: ${whiteSpace}">${clean(source.innerHTML)}</div>${appendHtml}`;
+        const content = `<div style="white-space: normal">${clean(source.innerHTML)}</div>${appendHtml}`;
         const bodyHtml = background ? `<div style="background-color: ${background}; color: ${bodyForeground}">${content}</div>` : content;
         return { body: editor.innerText, bodyHtml };
       },

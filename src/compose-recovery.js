@@ -5,6 +5,11 @@ function recoveryFor(composition = composeData) {
   return entry && entry.account === state.account && entry.composition === composition && !entry.finished && entry.form.isConnected && $('#modal').open ? entry : null;
 }
 
+function cancelComposeRecovery() {
+  const entry = composeRecovery; composeRecovery = null;
+  if (entry) { entry.finished = true; clearTimeout(entry.timer); }
+}
+
 function mountComposeRecovery(form, mode, snapshot) {
   if (!state.account || state.demo || !window.aster) return;
   composeData.recoveryId ||= crypto.randomUUID();

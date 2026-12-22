@@ -40,6 +40,7 @@
     <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 0 1 11 3 9 9 0 1 0 21 13Z"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 2 9 4v6c0 5-9 10-9 10S3 17 3 12V6Zm-4 9 3 3 5-6"/></symbol>
+    <symbol id="i-tag" viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8Zm4-4h.01"/></symbol>
   </defs></svg>
   <div class="app-shell">
     <aside class="sidebar" id="sidebar" aria-label="Почтовые папки"><div id="sidebar-dock"><div class="bottom-dock"><nav id="view-switcher" class="view-switcher" aria-label="Разделы приложения">
@@ -48,7 +49,7 @@
           <button class="view-tab" data-action="view" data-view="contacts" aria-label="Контакты" aria-pressed="false"><svg><use href="#i-people"/></svg><span>Контакты</span></button>
         <button class="view-tab dock-settings" data-action="settings" aria-label="Настройки" title="Настройки"><svg><use href="#i-settings"/></svg><span>Настройки</span></button></nav></div></div></aside>
     <div class="sidebar-edge">
-      <div id="sidebar-resize" class="sidebar-resize" role="separator" tabindex="0" aria-label="Ширина меню папок" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0"></div>
+      <div id="sidebar-resize" class="sidebar-resize" role="button" tabindex="0" aria-controls="sidebar" aria-expanded="true" aria-label="Свернуть боковую панель" title="Свернуть боковую панель"></div>
     </div>
     <main>
       <header class="topbar">
@@ -67,7 +68,7 @@
       <div id="demo-banner" class="demo-banner" hidden><span class="demo-label">Демонстрационный режим · письма и встречи вымышлены</span> <button data-action="connect">Подключить OWA <span>↗</span></button></div>
       <div id="error" class="error-banner" role="alert" hidden></div>
       <section id="workspace" class="workspace"></section>
-      <footer class="statusbar"><span id="status">Ваш рабочий день. В одном месте.</span><span><button type="button" class="version" id="compose-recovery-open" data-action="show-compose-recovery" data-i18n="Локальные черновики" hidden>Локальные черновики</button> ASTER MAIL <button class="version" data-action="updates" title="Проверить обновления">0.2.83</button></span></footer>
+      <footer class="statusbar"><span id="status">Ваш рабочий день. В одном месте.</span><span><button type="button" class="version" id="compose-recovery-open" data-action="show-compose-recovery" data-i18n="Локальные черновики" hidden>Локальные черновики</button><span class="statusbar-brand">aster mail</span><button class="version" data-action="updates" title="Проверить обновления">0.2.84</button></span></footer>
     </main>
   </div>
   <dialog id="modal" aria-label="Диалог Aster Mail"><div id="modal-content"></div></dialog>

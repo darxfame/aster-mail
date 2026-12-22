@@ -36,7 +36,19 @@ function timelineMarkup(start, mode, events) {
     const description = esc(`${e.title} · ${hours} · ${tr(label)}`);
     return `<button class="event-card event-${window.asterEvents.kind(e, email)}" data-action="event" data-id="${esc(e.id)}" ${style ? `style="${style}"` : ''} title="${description}" aria-label="${description}"><time><span aria-hidden="true">${mark}</span> ${esc(hours)}</time><strong>${esc(e.title)}</strong>${e.location ? `<small>${esc(e.location)}</small>` : ''}</button>`;
   };
-  return `<div class="calendar-timeline ${mode === 'day' ? 'timeline-single' : ''}" style="--days:${days.length}"><div class="timeline-headers">${days.map(day => `<div class="timeline-heading ${dayKey(day) === dayKey(new Date()) ? 'today' : ''} ${ranges[days.indexOf(day)].working ? '' : 'non-working'}"><span>${esc(dateFormat(day, { weekday: mode === 'day' ? 'long' : 'short' }))}</span><strong>${civil(day).getUTCDate()}</strong></div>`).join('')}</div><div class="timeline-all-day">${days.map(day => `<div>${calendarEvents(events, day).filter(e => e.allDay).map(e => button(e)).join('')}</div>`).join('')}</div><div class="timeline-scroll"><div class="timeline-tracks" style="height:${height}px">${layouts.map(({ entries, dayMinutes, start, end }) => `<div class="timeline-track" style="height:${dayMinutes}px" data-start="${start.toISOString()}" data-end="${end.toISOString()}">${Array.from({ length: Math.ceil(dayMinutes / 60) }, (_, hour) => `<div class="timeline-hour" style="top:${hour * 60}px"><span>${esc(time(new Date(+start + hour * 3600000)))}</span></div>`).join('')}${entries.map(({ event, top, height, left, width, columns }) => button(event, `--event-top:${top}px;--event-height:${Math.max(16, height)}px;--event-left:${left};--event-width:${width};--event-columns:${columns}`)).join('')}<div class="timeline-now" hidden aria-label="${tr("Текущее время")}"><span></span></div></div>`).join('')}</div></div></div>`;
+  return `<div class="calendar-timeline ${mode === 'day' ? 'timeline-single' : ''}" style="--days:${days.length}"><div class="timeline-headers">${days.map(day => `<div class="timeline-heading ${dayKey(day) === dayKey(new Date()) ? 'today' : ''} ${ranges[days.indexOf(day)].working ? '' : 'non-working'}"><span>${esc(dateFormat(day, { weekday: mode === 'day' ? 'long' : 'short' }))}</span><strong>${civil(day).getUTCDate()}</strong></div>`).join('')}</div><div class="timeline-all-day">${days.map(day => `<div>${calendarEvents(events, day).filter(e => e.allDay).map(e => button(e)).join('')}</div>`).join('')}</div><div class="timeline-scroll"><div class="timeline-tracks" style="height:${height}px">${layouts.map(({ entries, dayMinutes, start, end }) => `<div class="timeline-track" style="height:${dayMinutes}px" data-start="${start.toISOString()}" data-end="${end.toISOString()}">${(() => {
+      const ticks = [], wallStart = T.wall(start, timeZone);
+      const startMinute = Number(wallStart.slice(11, 13)) * 60 + Number(wallStart.slice(14, 16));
+      for (let hour = 0; hour <= Math.ceil(dayMinutes / 60); hour++) {
+        const minute = startMinute + hour * 60;
+        if (minute >= 1440) break;
+        const candidate = `${wallStart.slice(0, 10)}T${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+        const tick = +T.fromWall(candidate, timeZone, false);
+        if (T.wall(tick, timeZone).slice(0, 16) !== candidate || tick < +start || tick >= +end) continue;
+        ticks.push(`<div class="timeline-hour" style="top:${(tick - start) / 60000}px"><span>${esc(candidate.slice(11))}</span></div>`);
+      }
+      return ticks.join('');
+    })()}${entries.map(({ event, top, height, left, width, columns }) => button(event, `--event-top:${top}px;--event-height:${Math.max(16, height)}px;--event-left:${left};--event-width:${width};--event-columns:${columns}`)).join('')}<div class="timeline-now" hidden aria-label="${tr("Текущее время")}"><span></span></div></div>`).join('')}</div></div></div>`;
 }
 function updateCurrentTime() {
   const resolved = T.zone(timeZone);

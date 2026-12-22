@@ -28,7 +28,7 @@ const { WaitingReplies } = require('./waiting-replies.cjs');
 const { MailReminders, subjects: reminderSubjects } = require('./mail-reminders.cjs');
 const { fetchContentImage, fetchImageResponse } = require('./content-images.cjs');
 let localStore, draftRecovery, connection, accountEpoch = 0, connectAttempt = 0;
-let mcpBridge, mcpEnabled = false, mcpChanging = false;
+let mcpBridge, mcpEnabled = false, mcpChanging = false, mcpTransient = false;
 const mcpPermissions = require('./mcp-access.cjs');
 const mcpAccess = new mcpPermissions.McpAccess();
 let dispatchClientOperation;
@@ -227,7 +227,7 @@ async function setMcpMode(key, mode) {
       if (response !== 1) return;
     }
     const modes = mcpPermissions.normalize({ ...mcpAccess.modes, [key]: mode });
-    await saveMcpEnabled(mcpEnabled, modes);
+    await saveMcpEnabled(mcpEnabled && !mcpTransient, modes);
     mcpAccess.modes = modes;
   } finally { mcpChanging = false; syncMcpMenu(); }
 }
@@ -242,12 +242,13 @@ function showMcpJournal() {
   }).join('\n\n');
   return dialog.showMessageBox(window, { type: 'info', message: tr('Журнал MCP'), detail: detail || tr('В этой сессии вызовов MCP ещё нет'), buttons: [tr('Закрыть')] });
 }
-async function setMcpEnabled(enabled) {
+async function setMcpEnabled(enabled, persist = true) {
   if (mcpChanging) { syncMcpMenu(); return; }
   mcpChanging = true;
   try {
     mcpEnabled = enabled;
-    await saveMcpEnabled(enabled);
+    mcpTransient = enabled && persist === false;
+    if (persist) await saveMcpEnabled(enabled);
     if (!enabled) { await mcpBridge?.close(); mcpBridge = null; return; }
     if (mcpBridge) return;
     mcpBridge = await require('./mcp-bridge.cjs').start({
@@ -287,6 +288,7 @@ async function setMcpEnabled(enabled) {
     });
   } catch {
     mcpEnabled = false;
+    mcpTransient = false;
     await mcpBridge?.close().catch(() => {}); mcpBridge = null;
     await dialog.showMessageBox(window, { type: 'error', message: tr('Не удалось изменить состояние MCP'), buttons: [tr('Закрыть')] });
   } finally {
@@ -294,12 +296,20 @@ async function setMcpEnabled(enabled) {
     syncMcpMenu();
   }
 }
+function shouldRestoreMcp(saved, packaged, argv) {
+  return saved === true || (!packaged && Array.isArray(argv) && argv.includes('--mcp'));
+}
+async function restoreMcp(saved, packaged, argv) {
+  if (!shouldRestoreMcp(saved, packaged, argv)) return false;
+  await setMcpEnabled(true, saved === true);
+  return mcpEnabled;
+}
 const { normalizeServer } = require('./protocol.cjs');
 const { NotificationTracker, preferences, mailAlert } = require('./notifications.cjs');
 const { httpsURL, meetingLink, upcomingMeetings, nearestMeetings, countdown, pollingRange } = require('./meetings.cjs');
 let widgetWindow, widgetEvents = [], widgetDetail = null;
 let window, client, account, tray, createWindow, quitting = false;
-let unsavedChanges = false, resettingLocalData = false;
+let unsavedChanges = false, resettingLocalData = false, disconnecting = false;
 let themeStore;
 const desktopAppearance = { palettes: {}, revision: 0, icon: null, iconKey: null, iconWindow: null };
 let notificationSettings = preferences(), tracker = new NotificationTracker(), polling = false, mailPolling = false;
@@ -399,7 +409,7 @@ async function pollMail() {
     for (const message of [...fresh].reverse()) queueMailAlert(message);
     if (fresh.length) {
       const alert = mailAlert(fresh[0], notificationSettings.preview);
-      notify('mail', fresh.length > 1 ? `${alert.title} ${tr("· ещё")} ${fresh.length - 1}` : alert.title, alert.body, alert.navigation);
+      notify('mail', fresh.length > 1 ? `${alert.title} ${tr("· ещё")} ${fresh.length - 1}` : alert.title, alert.body, { ...alert.navigation, sessionId: active.syncId });
     }
   } catch (error) { if (active === client) lastMailError = error.message; }
   finally { mailPolling = false; publishConnectionHealth(active); }
@@ -430,8 +440,8 @@ function confirmQuit() {
   return true;
 }
 function retireForQuit() {
-  mcpEnabled = false; void mcpBridge?.close();
-  quitting = true; moduleHost?.closeAll(); moduleProfile?.retire(); attachmentPreviews?.closeAll(); composeWindows?.destroyAll(); connection?.controller.abort();
+  mcpEnabled = false; mcpTransient = false; void mcpBridge?.close();
+  quitting = true; disconnecting = false; moduleHost?.closeAll(); moduleProfile?.retire(); attachmentPreviews?.closeAll(); composeWindows?.destroyAll(); connection?.controller.abort();
 }
 async function resetLocalData() {
   if (client || connection || resettingLocalData) throw new Error(tr('Сначала завершите подключение к аккаунту'));
@@ -618,7 +628,7 @@ async function pollNotifications() {
         for (const event of notificationSettings.meetings ? tracker.reminders(events, notificationSettings.minutes, Date.now(), notificationSettings.meetingReminders, notificationSettings.meetingMinutes) : []) {
           if (!privacyHidden()) dismissedMeetings.delete(`${event.id}:${event.start}`);
           const minutes = Math.max(0, Math.ceil((new Date(event.start) - Date.now()) / 60000));
-          notify('meeting', minutes ? `${tr("Встреча через")} ${minutes} ${tr("мин.")}` : tr('Встреча начинается'), notificationSettings.preview ? event.title : tr('Откройте рабочий календарь.'), { view: 'calendar', date: event.start, eventId: event.id });
+          notify('meeting', minutes ? `${tr("Встреча через")} ${minutes} ${tr("мин.")}` : tr('Встреча начинается'), notificationSettings.preview ? event.title : tr('Откройте рабочий календарь.'), { view: 'calendar', date: event.start, eventId: event.id, sessionId: active.syncId });
         }
       } catch (e) { error ||= e.message; }
     }
@@ -647,6 +657,7 @@ function retireAccount() {
 }
 async function connect(data, remember, restoring = false) {
   if (resettingLocalData) throw new Error(tr('Дождитесь завершения сброса локальных данных'));
+  if (disconnecting) throw new Error(tr('Дождитесь завершения отправки или сохранения'));
   if (typeof data.username !== 'string' || !data.username.trim() || typeof data.password !== 'string' || !data.password) throw new Error(tr('Укажите логин и пароль'));
   const credentials = { server: normalizeServer(data.server), username: data.username.trim(), password: data.password, useEws: data.useEws === true };
   const attempt = ++connectAttempt, startingEpoch = accountEpoch;
@@ -661,7 +672,7 @@ async function connect(data, remember, restoring = false) {
     images: session.fromPartition(`aster-images-${crypto.randomUUID()}`, { cache: false }) };
   connection = current; account = credentials;
   const assertCurrent = () => { if (epoch !== accountEpoch || connection !== current) throw new Error(tr('Сессия аккаунта завершена')); };
-  const transport = createTransport(net, credentials, current.session, current.controller.signal);
+  const transport = createTransport(net, credentials, current.session, current.controller.signal, app.getVersion());
   const candidate = new OWAClient(credentials, transport,
     async () => { assertCurrent(); return (await current.session.cookies.get({ url: `${credentials.server}/owa/`, name: 'X-OWA-CANARY' }))[0]?.value; },
     () => { assertCurrent(); return current.session.clearStorageData({ storages: ['cookies'] }); },
@@ -714,16 +725,36 @@ async function installModuleBundle(bundle, guard) {
 }
 
 const methods = new Set(['mailBatch', 'editDraft', 'folderOperation', 'identity', 'clearMailCache', 'folders', 'messages', 'search', 'message', 'conversation', 'change', 'move', 'send', 'draft', 'calendar', 'event', 'createEvent', 'respond', 'contacts', 'createContact', 'signature', 'personPhoto', 'mailRules', 'changeMailRule', 'createMailRule', 'availability', 'eventDetails', 'eventConflicts', 'meetingProposal', 'updateEvent', 'removeEvent', 'eventMessage', 'eventImage', 'contentImages']);
-const serverWrites = new Set(['send', 'draft', 'editDraft', 'mailBatch', 'folderOperation', 'change', 'move', 'createEvent', 'updateEvent', 'removeEvent', 'respond', 'createContact', 'createMailRule', 'changeMailRule', 'saveAutoReplies']);
+const serverWrites = new Set(['send', 'draft', 'editDraft', 'mailBatch', 'folderOperation', 'change', 'move', 'createEvent', 'updateEvent', 'removeEvent', 'eventMessage', 'respond', 'createContact', 'createMailRule', 'changeMailRule', 'saveAutoReplies']);
 function validate(operation, data) {
   if (!data || typeof data !== 'object' || JSON.stringify(data).length > 30_000_000) throw new Error('Invalid request');
   if (['message', 'event', 'eventDetails', 'meetingProposal', 'joinEvent'].includes(operation) && (typeof data.id !== 'string' || data.id.length > 16000)) throw new Error('Invalid item reference');
-  if (['change', 'move', 'respond'].includes(operation) && typeof data.ref?.id !== 'string') throw new Error('Invalid item reference');
-  if ((['editDraft', 'updateEvent', 'removeEvent', 'eventMessage', 'eventImage', 'contentImages'].includes(operation) || operation === 'eventConflicts' && data.ref !== undefined) && (typeof data.ref?.id !== 'string' || data.ref.id.length > 16000)) throw new Error('Invalid content reference');
+  if (['change', 'move', 'respond'].includes(operation) && (typeof data.ref?.id !== 'string' || !data.ref.id || data.ref.id.length > 16000)) throw new Error('Invalid item reference');
+  if (['change', 'move', 'respond'].includes(operation) && data.ref.changeKey !== undefined && (typeof data.ref.changeKey !== 'string' || data.ref.changeKey.length > 16000)) throw new Error('Invalid item reference');
+  if ((['editDraft', 'updateEvent', 'removeEvent', 'eventMessage', 'eventImage', 'contentImages'].includes(operation) || operation === 'eventConflicts' && data.ref !== undefined) && (typeof data.ref?.id !== 'string' || !data.ref.id || data.ref.id.length > 16000)) throw new Error('Invalid content reference');
   if (operation === 'eventConflicts' && data.ref === undefined && [data.start, data.end].some(value => typeof value !== 'string' || value.length > 40 || !Number.isFinite(Date.parse(value)))) throw new Error('Invalid meeting interval');
   if (data.scope !== undefined && !['single', 'series'].includes(data.scope)) throw new Error('Invalid meeting scope');
   if (operation === 'change' && (data.field === 'Importance' ? !['High', 'Normal'].includes(data.value) : typeof data.value !== 'boolean')) throw new Error('Invalid value');
   if (operation === 'messages' && (typeof data.folder !== 'string' || !Number.isInteger(data.offset || 0) || (data.offset || 0) < 0)) throw new Error('Invalid folder or offset');
+  const folderName = value => typeof value === 'string' && value.length <= 16000 && !/[\u0000-\u001f]/.test(value) && Boolean(value.trim());
+  const textField = (value, limit) => typeof value === 'string' && value.length <= limit && !/[\u0000-\u001f]/.test(value);
+  if (operation === 'move' && !folderName(data.folder)) throw new Error('Invalid folder');
+  if (operation === 'contacts' && ((data.query !== undefined && !textField(data.query, 1000)) || (data.offset !== undefined && (!Number.isSafeInteger(data.offset) || data.offset < 0)))) throw new Error('Invalid contact query');
+  if (operation === 'createContact' && (typeof data.name !== 'string' || !data.name.trim() || data.name.length > 2000 || typeof data.email !== 'string' || data.email.length > 254 || (data.company !== undefined && !textField(data.company, 2000)) || (data.phone !== undefined && !textField(data.phone, 200)))) throw new Error('Invalid contact');
+  if (operation === 'personPhoto' && (typeof data.email !== 'string' || !data.email || data.email.length > 254)) throw new Error('Invalid person email');
+  if (operation === 'search' && ((data.kind !== undefined && !['mail', 'calendar', 'contacts'].includes(data.kind)) || typeof data.query !== 'string' || !data.query.trim() || data.query.length > 2000 || (data.offset !== undefined && (!Number.isSafeInteger(data.offset) || data.offset < 0)) || (data.folder !== undefined && !folderName(data.folder)))) throw new Error('Invalid search request');
+  if (operation === 'attachment' && (typeof data.id !== 'string' || !data.id || data.id.length > 16000 || typeof data.name !== 'string' || !data.name || data.name.length > 500)) throw new Error('Invalid attachment');
+  if (operation === 'openAttachment' && (typeof data.id !== 'string' || !data.id || data.id.length > 16000 || typeof data.ref?.id !== 'string' || !data.ref.id || data.ref.id.length > 16000 || (data.ref.changeKey !== undefined && (typeof data.ref.changeKey !== 'string' || data.ref.changeKey.length > 16000)))) throw new Error('Invalid attachment');
+  if (operation === 'eventImage' && (typeof data.id !== 'string' || !data.id || data.id.length > 16000)) throw new Error('Invalid attachment');
+  if (operation === 'composeAttachment') {
+    const source = data.source, file = data.file;
+    if (!['open-or-preview', 'open', 'close'].includes(data.action)) throw new Error('Invalid attachment action');
+    if (data.action !== 'close' && !file && !(source && typeof data.id === 'string' && data.id && data.id.length <= 16000)) throw new Error('Invalid attachment');
+    if (source !== undefined && (typeof source !== 'object' || !source || typeof source.id !== 'string' || !source.id || source.id.length > 16000 || (source.changeKey !== undefined && (typeof source.changeKey !== 'string' || source.changeKey.length > 16000)) || (source.kind !== undefined && source.kind !== 'event'))) throw new Error('Invalid attachment source');
+    if (data.id !== undefined && (typeof data.id !== 'string' || !data.id || data.id.length > 16000)) throw new Error('Invalid attachment');
+    if (file !== undefined && (typeof file !== 'object' || !file || typeof file.name !== 'string' || !file.name || file.name.length > 255 || typeof file.content !== 'string' || (file.type !== undefined && (typeof file.type !== 'string' || file.type.length > 200)))) throw new Error('Invalid attachment file');
+  }
+  if (operation === 'contentImages' && ((data.kind !== undefined && !['message', 'event'].includes(data.kind)) || (data.allowRemote !== undefined && typeof data.allowRemote !== 'boolean') || (data.inlineOnly !== undefined && typeof data.inlineOnly !== 'boolean'))) throw new Error('Invalid content options');
 }
 app.whenReady().then(async () => {
   app.setAppUserModelId('app.astermail.desktop');
@@ -808,10 +839,10 @@ app.whenReady().then(async () => {
   draftRecovery = new DraftRecovery(localStore);
   themeStore = new ThemeStore(path.join(app.getPath('userData'), 'themes.json'));
   await fs.rm(settingsFile(), { force: true }); // Remove legacy plaintext notification settings.
-  const restoreMcp = await loadMcpEnabled() || process.argv.includes('--mcp');
+  const savedMcp = await loadMcpEnabled();
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ label: 'Aster Mail', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'quit' }] }] : []),
-    { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
+    { role: 'editMenu' }, ...(app.isPackaged ? [] : [{ role: 'viewMenu' }]), { role: 'windowMenu' },
     { label: 'MCP', submenu: [
       { id: 'aster-mcp', label: tr('Доступ агента к почте и календарю'), type: 'checkbox', checked: false, click: item => { void setMcpEnabled(item.checked); } },
       { label: tr('Разрешения MCP'), submenu: Object.entries(mcpPermissions.labels).map(([key, label]) => ({
@@ -849,15 +880,18 @@ app.whenReady().then(async () => {
     if (composeEntry && event.senderFrame === event.sender.mainFrame && typeof value === 'boolean') composeEntry.dirty = value;
     if (event.sender === window?.webContents && event.senderFrame === window.webContents.mainFrame && typeof value === 'boolean') unsavedChanges = value;
   });
-  ipcMain.handle('aster', dispatchClientOperation = async (event, operation, data) => {
+  ipcMain.handle('aster', dispatchClientOperation = async (event, operation, data, gestureRequested) => {
     let composeEntry, composeWrite = false, serverWrite = false;
     const debugErrors = notificationSettings.debugErrors;
+    const mainFrameSender = event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame;
+    event.userGesture = mainFrameSender && gestureRequested === true;
     try {
       if (composeWindows.entries.has(event.sender)) composeEntry = composeWindows.authorize(event.sender, event.senderFrame, operation, data?.sessionId);
-      else if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Untrusted IPC sender');
+      else if (!mainFrameSender) throw new Error('Untrusted IPC sender');
       validate(operation, data);
       if (quitting) throw new Error(tr('Приложение завершает работу'));
       serverWrite = serverWrites.has(operation) && !(operation === 'editDraft' && data.action === 'read');
+      if (serverWrite && disconnecting) throw new Error(tr('Дождитесь завершения отправки или сохранения'));
       if (serverWrite) activeServerWrites++;
       if (composeEntry) {
         if (!composeEntry.demo && (!client || client.syncId !== composeEntry.sessionId)) throw new Error(tr('Сессия аккаунта завершена'));
@@ -955,7 +989,13 @@ app.whenReady().then(async () => {
       }
       if (operation === 'setLanguage') {
         if (!['ru', 'en'].includes(data.language)) throw new Error('Invalid language');
-        i18n.setLanguage(data.language); updateTrayMenu(); refreshWidget();
+        const active = connection;
+        if (client && data.sessionId !== client.syncId) throw new Error(tr('Сессия аккаунта завершена'));
+        const next = preferences({ ...notificationSettings, language: data.language });
+        if (active) await localStore.save({ notifications: next }, () => { if (connection !== active) throw new Error(tr('Сессия аккаунта завершена')); });
+        if (connection !== active) throw new Error(tr('Сессия аккаунта завершена'));
+        notificationSettings = next;
+        i18n.setLanguage(next.language); updateTrayMenu(); refreshWidget();
         return { ok: true, value: i18n.language };
       }
       if (operation === 'resetLocalData') {
@@ -1051,13 +1091,18 @@ app.whenReady().then(async () => {
       }
       if (operation === 'disconnect') {
         if (client && data.sessionId !== client.syncId) throw new Error(tr('Сессия аккаунта завершена'));
+        if (disconnecting) throw new Error(tr('Дождитесь завершения отправки или сохранения'));
+        if (activeServerWrites) throw new Error(tr('Дождитесь завершения отправки или сохранения'));
         if (!composeWindows.confirmAll()) throw new Error(tr('Закрытие писем отменено'));
+        disconnecting = true;
         ++accountEpoch;
-        const retired = retireAccount();
-        const results = await Promise.allSettled([retired, localStore.clear(), window.webContents.session.clearStorageData({ storages: ['localstorage', 'indexdb', 'cachestorage'] })]);
-        const failure = results.find(result => result.status === 'rejected');
-        if (failure) throw failure.reason;
-        return { ok: true, value: true };
+        try {
+          const retired = retireAccount();
+          const results = await Promise.allSettled([retired, localStore.clear(), window.webContents.session.clearStorageData({ storages: ['localstorage', 'indexdb', 'cachestorage'] })]);
+          const failure = results.find(result => result.status === 'rejected');
+          if (failure) throw failure.reason;
+          return { ok: true, value: true };
+        } finally { disconnecting = false; }
       }
       if (operation === 'openLink') {
         const url = new URL(data.url);
@@ -1109,7 +1154,7 @@ app.whenReady().then(async () => {
           const read = (url, limit, signal) => Github.getBytes(net, isolated, url, limit, signal);
           const installed = await Catalog.install(data, read, controller.signal, { install: async bundle => {
             guard();
-            const result = await moduleHost.install(bundle, true);
+            const result = await moduleHost.install(bundle, true, bundle.digest);
             guard();
             return result;
           } }, guard);
@@ -1156,7 +1201,7 @@ app.whenReady().then(async () => {
           }
         }
         if (operation === 'moduleInvoke') {
-          const value = await moduleHost.invoke(data.id, data.command, data.input || {}, data.editorId ? { editorId: data.editorId, draft: data.draft || null } : {}); guard(); return { ok: true, value };
+          const value = await moduleHost.invoke(data.id, data.command, data.input || {}, data.editorId ? { editorId: data.editorId, draft: data.draft || null } : {}, { userGesture: event.userGesture === true }); guard(); return { ok: true, value };
         }
         if (operation === 'moduleMounts') { await moduleHost.mounts(window, data.views); guard(); return { ok: true, value: true }; }
         guard(); const catalog = await moduleHost.catalog(); guard();
@@ -1278,7 +1323,7 @@ app.whenReady().then(async () => {
       else value = await activeClient[operation](data);
       if (client !== activeClient) throw new Error(tr('Сессия аккаунта завершена'));
       if (composeEntry && ['send', 'draft', 'editDraft'].includes(operation) && window && !window.isDestroyed()) window.webContents.send('aster-compose-saved');
-      if (['respond', 'createEvent', 'updateEvent', 'removeEvent'].includes(operation)) {
+      if (['respond', 'createEvent', 'updateEvent', 'removeEvent', 'eventMessage'].includes(operation)) {
         try { moduleHost.publish('calendar.changed', { operation }); } catch { /* Module delivery cannot change a successful Exchange write. */ }
         widgetDetail = null; void pollNotifications();
       }
@@ -1287,7 +1332,7 @@ app.whenReady().then(async () => {
     finally { if (composeWrite) composeEntry.busy = false; if (serverWrite) activeServerWrites--; }
   });
   createWindow();
-  if (restoreMcp) void setMcpEnabled(true);
+  if (shouldRestoreMcp(savedMcp, app.isPackaged, process.argv)) void restoreMcp(savedMcp, app.isPackaged, process.argv);
   ipcMain.handle('aster-widget', async (event, operation, data) => {
     try {
       if (!widgetWindow || event.sender !== widgetWindow.webContents || event.senderFrame !== widgetWindow.webContents.mainFrame) throw new Error('Untrusted widget sender');

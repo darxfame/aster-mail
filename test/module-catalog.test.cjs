@@ -133,20 +133,20 @@ test('approved install IPC prepares before login, grants only the matching accou
     context = vm.createContext({ operation: 'moduleInstallApproved', client: active, moduleProfile: { initialize: async guard => guard() }, accountEpoch: 1, resettingLocalData: scenario === 'reset',
       connection: active ? { controller: new AbortController() } : null, event: { sender },
       data: { sessionId: scenario === 'account' ? 'current' : ['stale', 'signed-out'].includes(scenario) ? 'retired' : undefined },
-      path, app: { getPath: () => '/fictional' }, moduleHost: { install: async () => calls.push({ approved: true, prepare: false }) },
+      path, app: { getPath: () => '/fictional' }, moduleHost: { install: async (...args) => calls.push({ approved: true, prepare: false, enabled: args[1], digest: args[2] }) },
       notifyThemeChanged() { calls.push({ refreshPalettes: true }); },
       AbortController, tr: value => value, net: {}, crypto: { randomUUID: () => 'fictional' }, session: { fromPartition: () => isolated },
       require: name => name === './module-github.cjs' ? { getBytes() {} } : { prepare: async (_directory, _bundle, guard) => { guard(); calls.push({ approved: true, prepare: true }); }, async install(_data, _read, _signal, host, guard) {
         if (scenario === 'changed') context.accountEpoch++;
         guard();
         if (scenario === 'unchanged') return false;
-        await host.install({ manifest: {} }); guard(); return true;
+        await host.install({ manifest: {}, digest: 'fictional-digest' }); guard(); return true;
       } },
       installModuleBundle: () => assert.fail('Catalog installation must not open a native confirmation') });
     const run = () => vm.runInContext(`(async () => { ${source.slice(start, end)} })()`, context);
     if (['prepare', 'account'].includes(scenario)) {
       assert.equal((await run()).ok, true);
-      assert.deepEqual(calls, [{ approved: true, prepare: false }, { refreshPalettes: true }]);
+      assert.deepEqual(calls, [{ approved: true, prepare: false, enabled: true, digest: 'fictional-digest' }, { refreshPalettes: true }]);
     } else if (scenario === 'unchanged') {
       const result = await run();
       assert.equal(result.ok, true); assert.equal(result.value, false);

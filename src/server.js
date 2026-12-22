@@ -13,7 +13,7 @@
     if (protocol === 'custom' && !full) throw new Error(tr('В режиме полного URL укажите https://'));
     const url = new URL(full ? input : `${protocol}://${input}`);
     if (protocol !== 'custom' && url.protocol !== `${protocol}:`) throw new Error(tr('Протокол в адресе не совпадает с выбранным'));
-    return { server: normalize(url.href), allowHttp: false };
+    return { server: normalize(url.href) };
   }
   const sections = { mail: '/mail', calendar: '/calendar', contacts: '/people', rules: '/options/inboxrules', autoReplies: '/options/automaticreplies' };
   function owaUrl(server, section) {

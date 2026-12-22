@@ -1,5 +1,6 @@
 /* Bulk mail uses the existing OWA operations; selection never means the whole mailbox. */
-let mailSelection = new Set(), mailSelectionScope = '', mailSelectionAnchor, mailBatchBusy = false;
+let mailSelection = new Set(), mailSelectionScope = '', mailSelectionAnchor, mailBatchBusy = false, mailBatchToken = 0;
+function resetMailBatchState() { mailBatchToken++; mailBatchBusy = false; }
 function mailActionIds(id) {
   return mailSelection.has(id) ? [...mailSelection] : [id];
 }
@@ -78,6 +79,7 @@ async function runMailBatch(action, folder, explicitIds) {
   if (mailBatchBusy || !ids.length) return;
   const account = state.account, scope = mailSelectionKey(), generation = state.generation;
   const clearProcessedSelection = () => { if (explicitIds) for (const id of ids) mailSelection.delete(id); else mailSelection.clear(); };
+  const token = ++mailBatchToken;
   mailBatchBusy = true; renderMessages();
   try {
     await Promise.allSettled(ids.map(id => readingMessages.get(id)).filter(Boolean));
@@ -115,8 +117,10 @@ async function runMailBatch(action, folder, explicitIds) {
       showError(Object.assign(new Error(`${errorText(error)}${tr("\nРезультат операций может быть неизвестен. Проверьте выбранные письма в OWA перед повтором.")}`), { userFacing: true }));
     }
   } finally {
-    mailBatchBusy = false;
-    if (state.view === 'mail') renderMessages();
+    if (token === mailBatchToken) {
+      mailBatchBusy = false;
+      if (state.view === 'mail') renderMessages();
+    }
   }
 }
 document.addEventListener('change', event => {

@@ -149,7 +149,7 @@ app.on('browser-window-created', (_event, candidate) => {
         }
         await screenshot('palette-module-mail');
         await js('settingsModal()');
-        assert.equal(await js('getComputedStyle(document.querySelector("#modal"), "::backdrop").backdropFilter.includes("12px")'), true);
+        assert.equal(await js('getComputedStyle(document.querySelector("#modal"), "::backdrop").backdropFilter'), 'none', 'the settings dialog is opaque in a custom theme');
         await screenshot('palette-module-settings');
         window.setContentSize(800, 600);
         contents.setZoomFactor(2);

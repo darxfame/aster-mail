@@ -261,16 +261,20 @@ document.addEventListener('keydown', event => {
 });
 
 async function toggleMailProperty(id, field) {
+  const account = state.account, demo = state.demo, generation = state.generation;
   const listed = state.messages.find(item => item.id === id);
   const message = listed || (state.selected?.id === id ? state.selected : null);
   if (!message) return;
+  const current = () => account === state.account && demo === state.demo && generation === state.generation && (listed ? state.messages.includes(listed) : state.selected?.id === id);
   if (readingMessages.has(id)) await readingMessages.get(id);
+  if (!current()) return;
   const key = field === 'Flag' ? 'flagged' : 'importance', value = field === 'Flag' ? !message.flagged : message.importance === 'High' ? 'Normal' : 'High';
-  if (!state.demo) { const updated = await api('change', { ref: ref(message), field, value }); message.changeKey = updated.changeKey || message.changeKey; }
+  if (!demo) { const updated = await api('change', { ref: ref(message), field, value }); if (!current()) return; message.changeKey = updated.changeKey || message.changeKey; }
+  if (!current()) return;
   if (listed && field === 'Flag' && message.flagged && state.filter === 'flagged') state.offset = Math.max(0, state.offset - 1);
   message[key] = value;
   if (state.selected?.id === id) Object.assign(state.selected, { [key]: value, changeKey: message.changeKey });
-  if (state.demo) window.asterDemo.messages.find(item => item.id === id)[key] = value;
+  if (demo) window.asterDemo.messages.find(item => item.id === id)[key] = value;
   renderMessages(); if (state.selected?.id === id) renderReader();
 }
 let moveRuleContext;
@@ -414,7 +418,8 @@ async function receiveMailboxChange(snapshot) {
     // The reader and any open compose dialog remain mounted, even after a move.
   } catch { /* Keep the current list usable; ordinary reads can refresh it later. */ }
 }
-let mailRefreshPending = false;
+let mailRefreshPending = false, mailRefreshToken = 0;
+function resetMailRefreshState() { mailRefreshToken++; mailRefreshPending = false; }
 async function receiveInbox(snapshot) {
   if (state.demo || !state.account?.sessionId || snapshot.sessionId !== state.account.sessionId || mailboxWriting()) return;
   if (typeof receiveDayInbox === 'function') receiveDayInbox(snapshot);
@@ -426,7 +431,7 @@ async function receiveInbox(snapshot) {
   }
   if (mailRefreshPending || state.mailLoading || state.pageLoading === generation || state.view !== 'mail' || state.query || !$('#messages')) return;
   const current = () => account === state.account && generation === state.generation && epoch === mailWriteEpoch && !mailboxWriting();
-  const messages = state.messages;
+  const messages = state.messages, refresh = ++mailRefreshToken;
   mailRefreshPending = true;
   try {
     const inboxOpen = ['inbox', inbox?.id].includes(state.folder);
@@ -449,7 +454,7 @@ async function receiveInbox(snapshot) {
     const summary = page.items.find(item => item.id === selected?.id) || (inboxOpen ? snapshot.page.items.find(item => item.id === selected?.id) : null);
     if (selected && (!summary || summary.changeKey !== selected.changeKey)) await refreshOpenMessage(selected, summary, current);
   } catch { /* Keep readable mail on a transient refresh error; the next poll retries the read. */ }
-  finally { mailRefreshPending = false; }
+  finally { if (refresh === mailRefreshToken) mailRefreshPending = false; }
 }
 
 async function refreshOpenMessage(selected, summary, current) {
@@ -507,12 +512,14 @@ function currentContactCard() {
 function contactCardBody(person, note = '') {
   const canWrite = /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(person.email || '');
   const pinned = colleagues().some(value => value.email.toLowerCase() === person.email?.toLowerCase());
-  return `<div class="contact-detail">${avatar(person.name || person.email, 0, person.email)}<h2>${esc(person.name || person.email || tr('Контакт'))}</h2><p>${esc(person.email || tr('Email не указан в письме'))}</p><p data-contact-field="company" ${person.company ? '' : 'hidden'}>${esc(person.company || '')}</p><p data-contact-field="phone" ${person.phone ? '' : 'hidden'}>${esc(person.phone || '')}</p><p class="form-note" role="status" data-contact-field="status">${esc(note)}</p><div class="contact-card-actions"><button type="button" class="secondary" data-action="pin-card-contact" ${!canWrite || pinned ? 'disabled' : ''}>${icon('plus')}${pinned ? tr('В коллегах') : tr('Добавить в коллеги')}</button><button type="button" class="primary" data-action="write-card-contact" ${canWrite ? '' : 'disabled'}>${icon('mail')}${tr("Написать письмо")}</button><button type="button" class="secondary" data-action="refresh-card-contact">${tr('Обновить сведения')}</button></div></div>${contactHistoryBody()}`;
+  const tags = Array.isArray(person.tags) ? person.tags : [];
+  return `<div class="contact-detail">${avatar(person.name || person.email, 0, person.email)}<h2>${esc(person.name || person.email || tr('Контакт'))}</h2><p>${esc(person.email || tr('Email не указан в письме'))}</p><p class="contact-tags" data-contact-field="tags" ${tags.length ? '' : 'hidden'}>${tags.map(tag => `<span class="colleague-tag">${esc(tag)}</span>`).join('')}</p><p data-contact-field="company" ${person.company ? '' : 'hidden'}>${esc(person.company || '')}</p><p data-contact-field="phone" ${person.phone ? '' : 'hidden'}>${esc(person.phone || '')}</p><p class="form-note" role="status" data-contact-field="status">${esc(note)}</p><div class="contact-card-actions"><button type="button" class="secondary" data-action="pin-card-contact" ${!canWrite || pinned ? 'disabled' : ''}>${icon('plus')}${pinned ? tr('В коллегах') : tr('Добавить в коллеги')}</button><button type="button" class="primary" data-action="write-card-contact" ${canWrite ? '' : 'disabled'}>${icon('mail')}${tr("Написать письмо")}</button>${pinned ? `<button type="button" class="secondary" data-action="edit-card-tags">${icon('tag')}${tr('Изменить теги')}</button>` : ''}<button type="button" class="secondary" data-action="refresh-card-contact">${tr('Обновить сведения')}</button></div></div>${contactHistoryBody()}`;
 }
 async function openContactCard(person, lookup = false) {
   if (modalBusy) return;
-  const local = [...(state.demo ? window.asterDemo.contacts : state.contacts), ...colleagues()].find(value => person.email && value.email?.toLowerCase() === person.email.toLowerCase());
-  const base = { ...person, ...(local || {}) };
+  const colleague = colleagues().find(value => person.email && value.email.toLowerCase() === person.email.toLowerCase());
+  const local = [...(state.demo ? window.asterDemo.contacts : state.contacts), ...(colleague ? [colleague] : [])].find(value => person.email && value.email?.toLowerCase() === person.email.toLowerCase());
+  const base = { ...person, ...(local || {}), tags: colleague ? colleague.tags : (Array.isArray(local?.tags) ? local.tags : []) };
   modal(tr('Контакт'), '', contactCardBody(base, lookup ? tr('Загружаем сведения из справочника…') : ''));
   const context = contactCardContext = { person: base, account: state.account, generation: state.generation, modal: modalSequence };
   mountContactHistory(context);
@@ -577,7 +584,7 @@ function demoMailSearch(query) {
   const personText = person => `${person?.name || ''} ${person?.email || ''}`;
   return {
     items: structuredClone(window.asterDemo.messages.filter(message => contains([message.subject, message.text, message.html?.replace(/<[^>]*>/g, ' '), message.preview, ...[message.from, ...message.to || [], ...message.cc || [], ...message.bcc || []].map(personText), ...message.attachments.map(file => file.name), message.meeting?.location].join(' ')))), more: false,
-    related: { calendar: { items: structuredClone(window.asterDemo.events.filter(event => contains([event.title, event.body, event.html?.replace(/<[^>]*>/g, ' '), event.preview, event.location, personText(event.organizer), ...(event.attendees || []).map(personText)].join(' ')))), more: false }, contacts: { items: structuredClone(window.asterDemo.contacts.filter(person => contains([personText(person), person.company, person.phone].join(' ')))), more: false } },
+    related: { calendar: { items: structuredClone(window.asterDemo.events.filter(event => contains([event.title, event.body, event.html?.replace(/<[^>]*>/g, ' '), event.preview, event.location, personText(event.organizer), ...(event.attendees || []).map(personText)].join(' ')))), more: false }, contacts: { items: structuredClone(window.asterDemo.contacts.filter(person => contains([personText(person), person.company, person.phone, ...(person.tags || [])].join(' ')))), more: false } },
   };
 }
 function renderSearchObjects() {
@@ -586,7 +593,7 @@ function renderSearchObjects() {
     const group = state.searchObjects[kind];
     if (!group || kind === 'mail' && !group.error) return '';
     const label = { calendar: tr('Календарь'), contacts: tr('Личные контакты'), mail: tr('Письма') }[kind];
-    const rows = kind === 'mail' ? '' : group.items.map((item, index) => `<button type="button" class="search-object" data-action="search-object" data-kind="${kind}" data-index="${index}">${icon(kind === 'calendar' ? 'calendar' : 'people')}<span><strong>${esc(item.title || item.name || item.email || tr('Без названия'))}</strong><small>${esc(kind === 'calendar' ? `${item.start ? dateFormat(item.start, { day: 'numeric', month: 'long', year: 'numeric' }) + ' · ' + time(item.start) : tr('Дата не указана')}${item.recurring ? tr(' · Повторяется') : ''} · ${item.location || ''}` : [item.email, item.company].filter(Boolean).join(' · '))}</small></span></button>`).join('');
+    const rows = kind === 'mail' ? '' : group.items.map((item, index) => `<button type="button" class="search-object" data-action="search-object" data-kind="${kind}" data-index="${index}">${icon(kind === 'calendar' ? 'calendar' : 'people')}<span><strong>${esc(item.title || item.name || item.email || tr('Без названия'))}</strong><small>${esc(kind === 'calendar' ? `${item.start ? dateFormat(item.start, { day: 'numeric', month: 'long', year: 'numeric' }) + ' · ' + time(item.start) : tr('Дата не указана')}${item.recurring ? tr(' · Повторяется') : ''} · ${item.location || ''}` : [item.email, item.company, ...(item.tags || [])].filter(Boolean).join(' · '))}</small></span></button>`).join('');
     return `<details class="search-object-group" data-search-kind="${kind}" ${(group.expanded ?? (!state.messages.length || Boolean(group.error))) ? 'open' : ''}><summary data-search-summary="${kind}">${label}${kind === 'mail' ? '' : ` · ${group.items.length}${group.more ? '+' : ''}`}</summary>${rows}${group.error ? `<p class="search-source-error" role="status">${tr("Поиск не завершён:")} ${esc(errorText(group.error, 'search'))}</p><button type="button" class="secondary" data-action="search-more-objects" data-kind="${kind}" ${searchObjectReads.has(group) ? 'disabled' : ''}>${tr("Повторить")}</button>` : !group.items.length ? tr('<p class="form-note">Совпадений нет</p>') : ''}${group.more && !group.error ? pageEnd(kind) : ''}</details>`;
   }).join('');
 }

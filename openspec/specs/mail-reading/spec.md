@@ -50,7 +50,7 @@ The reader SHALL provide find-in-message across text nodes (including text split
 
 ### Requirement: Mailbox search and object search
 
-The client SHALL search mail with Exchange search paging, SHALL support searching the current folder or the whole mailbox, and SHALL search calendar items and contacts as independent groups whose errors and pages do not block one another.
+The client SHALL search mail with Exchange search paging, SHALL support searching the current folder or the whole mailbox, and SHALL search calendar items and contacts as independent groups whose errors and pages do not block one another. Date filters SHALL use UTC consistently with the search dialog text, and demo filtering SHALL apply the same UTC day boundaries as the server query. Contact results and demo contact search SHALL also match personal colleague tags.
 
 #### Scenario: Search returns paged results with more flag
 
@@ -66,6 +66,16 @@ The client SHALL search mail with Exchange search paging, SHALL support searchin
 
 - **WHEN** search is run for the current folder with the wildcard query
 - **THEN** the client lists that folder's objects with paging instead of performing a text search
+
+#### Scenario: Date filter day boundary is UTC
+
+- **WHEN** a mail received at 00:30 UTC is searched with a date filter set to that UTC day while the local timezone is on the previous day
+- **THEN** the message is included in the results, and a message at 23:30 UTC of the previous day is not
+
+#### Scenario: Contact search matches personal tags
+
+- **WHEN** the user searches contact objects or filters demo contacts by a colleague's personal tag
+- **THEN** matching colleagues are included and the tag is shown with the contact metadata
 
 ### Requirement: Conversation and contact history views
 
@@ -83,7 +93,7 @@ The client SHALL group loaded messages by Exchange conversation id when conversa
 
 ### Requirement: Reader memory cache with account scope
 
-The client SHALL cache mail data only in account-local memory with bounded entries and bytes, SHALL NOT cache failed reads or persist payloads, and SHALL discard an in-flight read that resolves after cache invalidation or account retirement.
+The client SHALL cache mail data only in account-local memory with bounded entries and bytes, SHALL NOT cache failed reads or persist payloads, SHALL discard an in-flight read that resolves after cache invalidation or account retirement, and SHALL bypass an existing in-flight read when the caller explicitly requests a refresh.
 
 #### Scenario: Mailbox write invalidates list and message caches
 
@@ -99,6 +109,11 @@ The client SHALL cache mail data only in account-local memory with bounded entri
 
 - **WHEN** the account is disconnected or the user explicitly clears the mail cache
 - **THEN** cached mail entries and images are removed from memory
+
+#### Scenario: Refresh bypasses an in-flight read
+
+- **WHEN** a background poll or another caller requests a read with `refresh: true` while an older read for the same key is still pending
+- **THEN** the caller receives the result of a new read, not the older pending one, and only the result from the current cache generation is stored
 
 ### Requirement: Attachment and content image loading in the reader
 
@@ -123,3 +138,17 @@ The reader SHALL load inline images only from the opened message's own attachmen
 
 - **WHEN** a message references a Google Analytics collect pixel
 - **THEN** the client does not request it
+
+### Requirement: Account change discards stale mail view state
+
+The renderer SHALL key the rendered mail list by account session and demo identity, SHALL re-render or clear the list when the account or session changes, and SHALL discard state-change results that arrive after an account change or navigation.
+
+#### Scenario: Switching accounts does not show the previous list
+
+- **WHEN** the user switches to another account, logs out, or leaves demo mode while the mail list is showing
+- **THEN** the previous account's message rows are not kept in the list and late responses for the previous session are rejected
+
+#### Scenario: Star or importance result after navigation is ignored
+
+- **WHEN** an unread, flagged or importance change resolves after the user switched accounts, changed the list filter or navigated away
+- **THEN** the renderer does not apply the result to the previous view or adjust the current list offset

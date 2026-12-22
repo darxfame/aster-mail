@@ -3,6 +3,12 @@ function undoSendSeconds() {
   return [5, 10, 20, 30].includes(seconds) ? seconds : 0;
 }
 
+let activeComposeDelay = null;
+function cancelComposeSendDelay() {
+  const cancel = activeComposeDelay; activeComposeDelay = null;
+  if (cancel) cancel();
+}
+
 async function waitForComposeSend(form) {
   const seconds = undoSendSeconds();
   if (!seconds) return true;
@@ -22,13 +28,16 @@ async function waitForComposeSend(form) {
   form.after(notice);
   undo.focus();
   const tick = setInterval(updateCountdown, 250);
-  let timer;
+  let timer, cancelDelay;
   try {
     return await new Promise(resolve => {
       timer = setTimeout(() => resolve(true), seconds * 1000);
       undo.addEventListener('click', () => resolve(false), { once: true });
+      cancelDelay = () => resolve(false);
+      activeComposeDelay = cancelDelay;
     });
   } finally {
+    if (activeComposeDelay === cancelDelay) activeComposeDelay = null;
     clearTimeout(timer); clearInterval(tick);
     notice.remove();
   }

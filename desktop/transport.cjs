@@ -1,6 +1,6 @@
 const tr = require('../src/i18n.js').text;
 const { normalizeServer } = require('./protocol.cjs');
-function createTransport(net, credentials, accountSession, signal) {
+function createTransport(net, credentials, accountSession, signal, version = require('../package.json').version) {
   const origin = normalizeServer(credentials.server);
   function transport(url, options = {}) {
     return new Promise((resolve, reject) => {
@@ -55,7 +55,7 @@ function createTransport(net, credentials, accountSession, signal) {
         });
       });
       for (const [key, value] of Object.entries(options.headers || {})) req.setHeader(key, value);
-      req.setHeader('User-Agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36 AsterMail/0.1');
+      req.setHeader('User-Agent', `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36 AsterMail/${version}`);
       if (options.body) req.write(options.body);
       req.end();
     });

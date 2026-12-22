@@ -15,6 +15,7 @@ async function read(client, ref) {
   const recipients = value => list(value?.Mailbox);
   if ([raw.ToRecipients, raw.CcRecipients, raw.BccRecipients].flatMap(recipients).some(value => !P.address(value).email)) throw new Error(tr('У части получателей черновика нет SMTP-адреса. Продолжите редактирование в OWA.'));
   const body = raw.Body;
+  if (flag(raw.IsTruncated) || flag(raw['@_IsTruncated']) || flag(body?.IsTruncated) || flag(body?.['@_IsTruncated'])) throw new Error(tr('Exchange не вернул полный текст черновика. Продолжите редактирование в OWA.'));
   if (!body || !['HTML', 'Text'].includes(body['@_BodyType'])) throw new Error(tr('Exchange не вернул полный текст черновика. Продолжите редактирование в OWA.'));
   const attachments = [...list(raw.Attachments?.FileAttachment), ...list(raw.Attachments?.ItemAttachment)].map(value => ({
     AttachmentId: { Id: value.AttachmentId?.['@_Id'] }, Name: value.Name, Size: Number(value.Size), ContentType: value.ContentType,
@@ -83,8 +84,8 @@ async function run(client, data) {
     return ref;
   } catch (error) {
     const message = `${error.message}${tr("\nРезультат операции может быть неизвестен. Проверьте «Черновики» и «Отправленные» в OWA перед повтором. Операция не повторялась.")}`;
-    if (sendAttempted) throw require('./send-outcome.cjs').uncertainSend(error, message, { draftId: current.id, internetMessageId: current.internetMessageId });
-    throw new Error(message);
+    if (sendAttempted) throw require('./send-outcome.cjs').writeError(error, message, { draftId: current.id, internetMessageId: current.internetMessageId });
+    throw require('./send-outcome.cjs').writeError(error, message);
   }
 }
 

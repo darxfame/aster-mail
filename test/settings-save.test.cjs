@@ -38,6 +38,19 @@ test('display changes repaint cached data without reloading Exchange and local s
   assert.deepEqual(f.calls, ['saveNotifications', 'close', 'renderMail']);
   assert.equal(f.context.state.signature, 'Edited local signature');
 });
+test('a time zone change on the calendar reloads events for the new range instead of repainting stale data', async () => {
+  const f = settings({ changed: { timeZone: 'Europe/Berlin' } });
+  f.context.state.view = 'calendar';
+  f.context.loadView = async () => { f.calls.push('loadView'); };
+  await f.save();
+  assert.equal(f.context.timeZone, 'Europe/Berlin');
+  assert.deepEqual(f.calls, ['saveNotifications', 'close', 'loadView']);
+  assert.ok(!f.calls.includes('renderCalendar'));
+  const display = settings({ changed: { theme: 'dark' }, sync: false });
+  display.context.state.view = 'calendar';
+  await display.save();
+  assert.deepEqual(display.calls, ['saveNotifications', 'close', 'renderCalendar']);
+});
 test('a local settings write failure stays an error and leaves the form open', async () => {
   const f = settings({ apiError: new Error('Local storage unavailable') });
   await assert.rejects(f.save(), /Local storage unavailable/);
@@ -64,6 +77,49 @@ test('backend saves debug preferences without polling OWA and retains session gu
       assert.equal(context.notificationSettings.debugErrors, false); assert.equal(saves, mode === 'stale' ? 0 : 1);
     }
   }
+});
+
+test('language changes persist through the single settings source and retain session guards', async () => {
+  const main = fs.readFileSync(require.resolve('../desktop/main.cjs'), 'utf8');
+  const start = main.indexOf("      if (operation === 'setLanguage') {"), end = main.indexOf("      if (operation === 'resetLocalData') {", start);
+  const preferences = require('../desktop/notifications.cjs').preferences;
+  for (const mode of ['connected', 'stale', 'retired', 'storage-failure']) {
+    const saved = [], languages = [];
+    const context = vm.createContext({ require: require('node:module').createRequire(require.resolve('../desktop/main.cjs')), tr: value => value, operation: 'setLanguage', data: { sessionId: mode === 'stale' ? 'old' : 'current', language: 'en' },
+      preferences, notificationSettings: preferences({ preview: false }), client: { syncId: 'current' }, connection: {},
+      i18n: { language: 'ru', setLanguage(value) { this.language = value; languages.push(value); } }, updateTrayMenu() {}, refreshWidget() {},
+      localStore: { async save(value, guard) { saved.push(value); if (mode === 'storage-failure') throw new Error('Local storage unavailable'); if (mode === 'retired') context.connection = null; guard(); } },
+    });
+    vm.runInContext(`async function change() { ${main.slice(start, end)} }`, context);
+    if (mode === 'connected') {
+      const result = await context.change(); assert.equal(result.ok, true); assert.equal(result.value, 'en');
+      assert.equal(context.notificationSettings.language, 'en'); assert.equal(saved.length, 1); assert.equal(saved[0].notifications.language, 'en'); assert.deepEqual(languages, ['en']);
+    } else {
+      await assert.rejects(context.change(), mode === 'storage-failure' ? /Local storage unavailable/ : /Сессия аккаунта завершена/);
+      assert.equal(context.notificationSettings.language, 'ru');
+      assert.equal(saved.length, mode === 'stale' ? 0 : 1);
+      assert.deepEqual(languages, []);
+    }
+  }
+});
+
+test('calendar invitation replies are tracked as server writes and publish calendar changes', async () => {
+  const fs = require('node:fs'), vm = require('node:vm');
+  const source = fs.readFileSync(require.resolve('../desktop/main.cjs'), 'utf8');
+  const context = vm.createContext({ tr: value => value });
+  vm.runInContext(source.slice(source.indexOf('const serverWrites = new Set('), source.indexOf('function validate(')), context);
+  assert.equal(vm.runInContext("serverWrites.has('eventMessage')", context), true);
+  assert.equal(vm.runInContext("serverWrites.has('editDraft')", context), true);
+  const published = [], polls = [];
+  const client = { eventMessage: async () => true };
+  const block = source.slice(source.indexOf('      let value;'), source.indexOf('    } catch (error) { return { ok: false, error: errorMessage(error, { operation, debug: debugErrors })'));
+  const run = vm.createContext({ tr: value => value, activeClient: client, client, operation: 'eventMessage', data: {}, composeEntry: null,
+    moduleHost: { publish(topic, data) { published.push([topic, data]); } }, pollNotifications() { polls.push(true); }, widgetDetail: { stale: true } });
+  const result = await vm.runInContext(`(async () => {${block}})()`, run);
+  assert.equal(result.ok, true);
+  assert.equal(JSON.stringify(published), JSON.stringify([['calendar.changed', { operation: 'eventMessage' }]]));
+  assert.equal(polls.length, 1);
+  assert.equal(run.widgetDetail, null);
 });
 
 test('Windows theme changes also update native window symbols without Exchange reads', async () => {

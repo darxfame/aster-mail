@@ -7,7 +7,7 @@ test('navigation defaults left despite legacy bottom settings and preserves only
   for (const [preferences, expected] of [[{}, 'sidebar'], [{ 'aster-navigation-placement': 'bottom' }, 'sidebar'], [{ 'aster-navigation-placement-v2': 'bottom' }, 'bottom']]) {
     const dock = {}, destinations = [];
     const nodes = new Map();
-    const node = key => { if (!nodes.has(key)) nodes.set(key, { dataset: {}, setAttribute() {}, append(value) { assert.equal(value, dock); destinations.push('sidebar'); }, prepend(value) { assert.equal(value, dock); destinations.push('bottom'); } }); return nodes.get(key); };
+    const node = key => { if (!nodes.has(key)) nodes.set(key, { dataset: {}, setAttribute() {}, addEventListener() {}, classList: { add() {}, remove() {} }, append(value) { assert.equal(value, dock); destinations.push('sidebar'); }, prepend(value) { assert.equal(value, dock); destinations.push('bottom'); } }); return nodes.get(key); };
     const c = vm.createContext({ tr: value => value, localPreferences: { getItem: key => preferences[key] }, state: { view: 'mail' },
       $: key => key === '.bottom-dock' ? dock : node(key), preserveListFocus: () => () => {}, renderFolderTree: () => '', miniMonthHTML: () => '',
       icon: () => '', esc: value => value, avatar: () => '', renderConnection() {}, renderMailSearchControls() {}, sidebarCollapsed: false, compactSidebarExpanded: false,

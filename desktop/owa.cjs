@@ -3,6 +3,7 @@ const P = require('./protocol.cjs');
 const calendarEvents = require('./calendar-events.cjs');
 const owaCalendar = require('./owa-calendar.cjs');
 const availability = require('./availability.cjs');
+const soapWrites = new Set(['CreateItem', 'CreateAttachment', 'SendItem', 'UpdateItem', 'MoveItem', 'DeleteItem', 'UpdateInboxRules', 'MarkAllItemsAsRead', 'CreateFolder', 'UpdateFolder', 'MoveFolder', 'EmptyFolder', 'RespondToCalendarEvent', 'SetUserOofSettings']);
 
 function attributes(tag) {
   return Object.fromEntries([...tag.matchAll(/([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)].map(m => [m[1].toLowerCase(), P.decodeHTMLAttribute(m[2] ?? m[3] ?? m[4])]));
@@ -23,7 +24,7 @@ function loginForm(html, origin) {
 }
 class OWAClient {
   constructor(account, transport, cookieToken, clearCookies = async () => {}, imageTransport = null) {
-    this.origin = P.normalizeServer(account.server, account.allowHttp === true);
+    this.origin = P.normalizeServer(account.server);
     this.account = account;
     this.owaOnly = account.useEws !== true;
     this.transport = transport;
@@ -130,14 +131,15 @@ class OWAClient {
     if (this.account.useEws !== true || this.owaOnly) throw Object.assign(new Error(tr('Действие недоступно при текущем подключении.')), { code: 'ErrorNotSupported' });
     if (!this.canary) await this.authenticate();
     // Sending is deliberately never retried: a lost reply does not mean the server did not send.
+    const write = soapWrites.has(action);
     const response = await this.transport(`${this.origin}/EWS/Exchange.asmx`, {
       method: 'POST', headers: {
         'Content-Type': 'text/xml; charset=utf-8', SOAPAction: `"http://schemas.microsoft.com/exchange/services/2006/messages/${action}"`,
         'X-OWA-CANARY': this.canary,
-      }, body: xml,
+      }, body: xml, ...(write ? { followRedirects: false } : {}),
     });
     if ([401, 440, 449].includes(response.status)) this.canary = null;
-    if (response.status >= 400) throw Object.assign(new Error(`EWS ${action}: HTTP ${response.status}${tr(". Проверьте доступность /EWS/Exchange.asmx. Операция не повторялась.")}`), { status: response.status });
+    if (response.status >= (write ? 300 : 400)) throw Object.assign(new Error(`EWS ${action}: HTTP ${response.status}${tr(". Проверьте доступность /EWS/Exchange.asmx. Операция не повторялась.")}`), { status: response.status });
     return P.parseSOAP(response.text, action);
   }
   async identity() {
@@ -250,7 +252,7 @@ class OWAClient {
       const updated = P.walk(result, item => item.ItemId?.['@_Id'] === id)[0]?.ItemId;
       return { id, changeKey: updated?.['@_ChangeKey'] || changeKey };
     }
-    const json = await this.call('UpdateItem', P.update(data.ref, data.field, data.value), { retry: false });
+    const json = await this.call('UpdateItem', P.update(data.ref, data.field, data.value), { retry: false, followRedirects: false });
     const updated = P.walk(json, o => o.ItemId?.Id)[0]?.ItemId;
     return updated ? { id: updated.Id, changeKey: updated.ChangeKey } : data.ref;
   }
@@ -293,7 +295,7 @@ class OWAClient {
   async changeMailRule(data) { return require('./mail-rules.cjs').change(this, data); }
   async createMailRule(data) { return require('./mail-rules.cjs').create(this, data); }
   async move(data) {
-    await this.call('MoveItem', P.request('MoveItem', { ItemIds: [P.item(data.ref)], ToFolderId: P.target(data.folder) }), { retry: false });
+    await this.call('MoveItem', P.request('MoveItem', { ItemIds: [P.item(data.ref)], ToFolderId: P.target(data.folder) }), { retry: false, followRedirects: false });
     return true;
   }
   async outgoing(data, save) {
@@ -336,8 +338,8 @@ class OWAClient {
     try { response = await this.ews('CreateItem', xml); }
     catch (error) {
       const message = `${error.message}${tr("\nРезультат операции может быть неизвестен. Проверьте «Черновики»")}${save ? '' : tr(' и «Отправленные»')} ${tr("в OWA перед повтором. Операция не повторялась.")}`;
-      if (!save && !attachments.length) throw require('./send-outcome.cjs').uncertainSend(error, message);
-      throw new Error(message);
+      if (!save && !attachments.length) throw require('./send-outcome.cjs').writeError(error, message, {});
+      throw require('./send-outcome.cjs').writeError(error, message);
     }
     if (!attachments.length) return true;
     const draft = P.walk(response, o => o.ItemId?.['@_Id'])[0]?.ItemId;
@@ -356,8 +358,8 @@ class OWAClient {
       }
     } catch (error) {
       const message = `${error.message}${tr("\nЧерновик уже создан. Проверьте «Черновики» и «Отправленные» перед повторной отправкой.")}`;
-      if (sendAttempted) throw require('./send-outcome.cjs').uncertainSend(error, message, { draftId: draftID });
-      throw new Error(message);
+      if (sendAttempted) throw require('./send-outcome.cjs').writeError(error, message, { draftId: draftID });
+      throw require('./send-outcome.cjs').writeError(error, message);
     }
     return true;
   }

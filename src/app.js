@@ -71,7 +71,7 @@ window.asterMcpUI = async request => {
     if (input.name === 'set_signature') {
       state.signature = input.signature; syncSignature = input.sync;
       localPreferences.setItem('aster-signature', input.signature); localPreferences.setItem('aster-signature-sync', String(input.sync));
-    } else if (input.name === 'get_colleagues') return colleagues().map(({ name, email, company }) => ({ name, email, company }));
+    } else if (input.name === 'get_colleagues') return colleagues().map(({ name, email, company, tags }) => ({ name, email, company, tags }));
     else if (input.name === 'set_colleagues') await saveColleagues(input.people);
     else throw new Error('Unknown local MCP action');
     await localSave; guard();
@@ -146,6 +146,7 @@ async function applyInterfaceScale(value, save = true) {
   if (save) localPreferences.setItem('aster-interface-scale', String(scale));
 }
 let toastTimer, composeData, modalBusy = false;
+let settingsSearchState = null, settingsSeenPending = false;
 let messageOpenSequence = 0;
 let composeSequence = 0, modalSequence = 0;
 const readingMessages = new Map();
@@ -256,13 +257,14 @@ let connectionState = { status: 'disconnected' };
 let mailWrites = 0, mailWriteEpoch = 0;
 let agentMailSession = null;
 function mailboxWriting() { return mailWrites || Boolean(agentMailSession && agentMailSession === state.account?.sessionId); }
-async function api(operation, data = {}) {
+async function api(operation, data = {}, options = {}) {
   if (!window.aster) throw new Error(tr('Подключение OWA доступно в настольном приложении. В браузере можно открыть деморежим.'));
   const writing = ['change','move','mailBatch','folderOperation','send','draft','createMailRule','changeMailRule','connect','disconnect'].includes(operation) || operation === 'editDraft' && data.action !== 'read';
   if (writing) { mailWrites++; mailWriteEpoch++; }
   try {
     const sessionId = state.account?.sessionId;
-    const result = await window.aster.invoke(operation, { ...data, sessionId });
+    const invoke = options.gesture === true && window.aster.invokeFromGesture ? window.aster.invokeFromGesture : window.aster.invoke;
+    const result = await invoke(operation, { ...data, sessionId });
     if (!['connect', 'restore', 'disconnect'].includes(operation) && sessionId !== state.account?.sessionId) throw new Error(tr('Сессия аккаунта завершена'));
     if (!result.ok) throw Object.assign(new Error(result.error), { connectionError: result.connectionError === true, userFacing: result.userFacing === true, operation, sendOutcome: result.sendOutcome });
     return result.value;
@@ -307,7 +309,15 @@ function showError(error) {
     if (connectionState.status !== 'auth-required') connectionState.status = 'reconnecting';
     renderConnection(); return;
   }
+  if (ignorableResourceFailure(error)) return;
   $('#error').textContent = errorText(error); $('#error').hidden = false; $('#status').textContent = tr('Не удалось завершить операцию');
+}
+function ignorableResourceFailure(error) {
+  // A single script that failed to load (browser preview or in-app demo) must not raise the generic error banner;
+  // connected accounts and API errors keep the showError path.
+  const errors = typeof window === 'undefined' ? null : window.asterErrors;
+  const desktop = typeof window !== 'undefined' && Boolean(window.aster);
+  return Boolean(errors?.resourceFailed?.() && errors.isNative?.(error) && typeof state !== 'undefined' && !state.account && (!desktop || state.demo));
 }
 function clearError() { $('#error').hidden = true; }
 function renderConnection() {
@@ -369,6 +379,16 @@ function renderSidebar() {
   $('#sidebar').innerHTML = `<div class="wordmark"><span class="brand-star" aria-hidden="true">✳</span><span class="brand-text">aster<span> mail</span></span></div><button class="primary sidebar-compose" data-action="${state.view === 'calendar' ? 'new-event' : 'compose'}" aria-label="${state.view === 'calendar' ? tr('Создать встречу') : tr('Написать письмо')}" title="${state.view === 'calendar' ? tr('Создать встречу') : tr('Написать письмо')}">${icon('plus')}<span>${state.view === 'calendar' ? tr('Новая встреча') : tr('Написать письмо')}</span></button>
     <div class="sidebar-scroll">${state.view === 'calendar' ? miniMonthHTML() : `<div class="nav-caption">${tr("Почта")}</div><nav class="folder-list folder-tree" aria-label="${tr("Папки почты")}">${folderButtons}</nav>${state.account || state.demo ? `<button class="folder waiting-folder" data-action="waiting-replies" title="${tr('Жду ответа')}" aria-label="${tr('Жду ответа')}${state.waitingRepliesCount ? ` · ${state.waitingRepliesCount}` : ''}">${icon('clock')}<span class="folder-label">${tr('Жду ответа')}</span><span class="count" data-waiting-count ${state.waitingRepliesCount ? '' : 'hidden'}>${state.waitingRepliesCount || 0}</span></button><button class="folder waiting-folder" data-action="mail-reminders" title="${tr('Напоминания о письмах')}" aria-label="${tr('Напоминания о письмах')}">${icon('bell')}<span class="folder-label">${tr('Напоминания о письмах')}</span></button>` : ''}`}
     </div><div id="sidebar-dock"></div><button class="account-card" data-action="settings" title="${tr("Настройки аккаунта")}" aria-label="${tr("Настройки аккаунта")}">${avatar(state.demo ? 'Aster' : '')}<div class="account-info"><strong>${esc(state.account?.username || (state.demo ? tr('Демоаккаунт') : tr('Ваш аккаунт')))}</strong><small>${state.account ? esc(new URL(state.account.server).hostname) : state.demo ? tr('Вымышленные данные') : tr('Подключить Exchange')}</small></div></button>`;
+  // The scrollable pane is recreated on each render, so bind its transient scrollbar class here.
+  const sidebarScroll = $('#sidebar .sidebar-scroll');
+  if (sidebarScroll) {
+    let scrollTimer;
+    sidebarScroll.addEventListener('scroll', () => {
+      sidebarScroll.classList.add('is-scrolling');
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => sidebarScroll.classList.remove('is-scrolling'), 700);
+    }, { passive: true });
+  }
   document.body.classList.toggle('navigation-sidebar', navigationPlacement === 'sidebar');
   if (navigationPlacement === 'sidebar') $('#sidebar-dock').append(dock);
   else $('.statusbar').prepend(dock);
@@ -383,7 +403,10 @@ function renderSidebar() {
   toggle.setAttribute('aria-expanded', String(!hidden));
   toggle.title = hidden ? tr('Развернуть боковую панель') : tr('Свернуть боковую панель');
   toggle.setAttribute('aria-label', toggle.title);
-  $('#sidebar-resize').setAttribute('aria-valuenow', hidden ? '0' : '1');
+  const edge = $('#sidebar-resize');
+  edge.setAttribute('aria-expanded', String(!hidden));
+  edge.title = hidden ? tr('Развернуть боковую панель') : tr('Свернуть боковую панель');
+  edge.setAttribute('aria-label', edge.title);
   const create = $('#quick-create');
   create.dataset.action = { mail: 'compose', calendar: 'new-event', contacts: 'new-contact' }[state.view];
   create.innerHTML = `${icon('plus')}<span>${{ mail: tr('Написать'), calendar: tr('Встреча'), contacts: tr('Контакт') }[state.view]}</span>`;
@@ -479,7 +502,7 @@ async function loadView({ preserveMailPosition = false } = {}) {
   const generation = ++state.generation;
   if (!ready()) return welcome();
   state.mailLoading = state.view === 'mail' ? generation : 0;
-  const keepMail = state.view === 'mail' && state.mailViewKey === JSON.stringify([state.folder, state.query, state.filter, state.mailSearch?.criteria.folder]) && Boolean($('#messages'));
+  const keepMail = state.view === 'mail' && state.mailViewKey === JSON.stringify([state.account?.sessionId || (state.demo ? 'demo' : ''), state.demo === true, state.folder, state.query, state.filter, state.mailSearch?.criteria.folder]) && Boolean($('#messages'));
   if (!keepMail) $('#workspace').innerHTML = window.asterLoading.markup(state.view, { mail: tr('Загружаем почту…'), calendar: tr('Загружаем календарь…'), contacts: tr('Загружаем контакты…') }[state.view], state.view === 'calendar' ? calendarMode() : undefined);
   $('#status').textContent = tr('Обновление…');
   try {
@@ -513,7 +536,7 @@ async function loadView({ preserveMailPosition = false } = {}) {
       if (state.filter !== 'all' && result.related) result.related = result.related.mail?.error ? { mail: result.related.mail } : null;
       state.messages = result.items; state.more = result.more; state.offset = Number.isSafeInteger(result.nextOffset) ? result.nextOffset : result.items.length;
       state.selected = null; state.searchObjects = state.query ? result.related || null : null;
-      state.mailViewKey = JSON.stringify([state.folder, state.query, state.filter, state.mailSearch?.criteria.folder]);
+      state.mailViewKey = JSON.stringify([state.account?.sessionId || (state.demo ? 'demo' : ''), state.demo === true, state.folder, state.query, state.filter, state.mailSearch?.criteria.folder]);
       renderMail();
       restorePosition?.();
       if (!state.demo && !state.query) void refreshMailFolders(generation);
@@ -525,7 +548,7 @@ async function loadView({ preserveMailPosition = false } = {}) {
       if (requestedMode !== calendarMode()) return loadView();
       state.events = events; renderCalendar();
     } else {
-      const result = state.demo ? { items: structuredClone(state.query ? window.asterDemo.directory : window.asterDemo.contacts).filter(c => `${c.name} ${c.email} ${c.company}`.toLowerCase().includes(state.query.toLowerCase())), more: false } : await api('contacts', { query: state.query, offset: 0 });
+      const result = state.demo ? { items: structuredClone(state.query ? window.asterDemo.directory : window.asterDemo.contacts).filter(c => `${c.name} ${c.email} ${c.company} ${(c.tags || []).join(' ')}`.toLowerCase().includes(state.query.toLowerCase())), more: false } : await api('contacts', { query: state.query, offset: 0 });
       if (generation !== state.generation) return;
       state.contacts = result.items; state.more = result.more; state.offset = result.nextOffset ?? result.items.length;
       renderContacts(); void refreshColleagues();
@@ -774,15 +797,39 @@ function renderCalendar() {
   renderModuleContributions();
 }
 function colleaguesKey() { return `aster-colleagues:${state.demo ? 'demo' : `${state.account?.server || ''}|${state.account?.username || ''}`}`; }
+// Colleague tags are user-authored labels (role, team, city) kept in the encrypted local profile.
+const colleagueTagLimit = 12, colleagueTagLength = 40;
+function normalizeColleagueTags(value) {
+  const list = (Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[,;\n]/) : []).map(tag => typeof tag === 'string' ? tag.trim().replace(/\s+/g, ' ') : '').filter(Boolean);
+  const seen = new Set(), tags = [];
+  for (const tag of list) {
+    const key = tag.toLocaleLowerCase('ru');
+    if (seen.has(key)) continue;
+    seen.add(key); tags.push(tag.slice(0, colleagueTagLength));
+    if (tags.length >= colleagueTagLimit) break;
+  }
+  return tags;
+}
+function colleagueTags(list) {
+  const tags = new Map((Array.isArray(list) ? list : []).map(c => [c.email.toLowerCase(), normalizeColleagueTags(c.tags)]));
+  return c => tags.get(c.email.toLowerCase()) || [];
+}
 function colleagues() {
-  try { const saved = JSON.parse(localPreferences.getItem(colleaguesKey()) || 'null'); return Array.isArray(saved) ? saved.filter(c => c && typeof c.email === 'string' && /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(c.email)).slice(0, 50) : state.demo ? window.asterDemo.contacts.slice(0, 4) : []; }
+  try {
+    const saved = JSON.parse(localPreferences.getItem(colleaguesKey()) || 'null');
+    if (!Array.isArray(saved)) return state.demo ? window.asterDemo.contacts.slice(0, 4).map(c => ({ ...c, tags: normalizeColleagueTags(c.tags) })) : [];
+    return saved.filter(c => c && typeof c.email === 'string' && /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(c.email)).slice(0, 50).map(c => ({ ...c, tags: normalizeColleagueTags(c.tags) }));
+  }
   catch { return []; }
 }
 let colleagueData = [], colleagueScope = '', colleagueUpdated = null, colleagueError = '', colleagueRequest = 0;
 let directoryResults = [], directoryRequest = 0;
-async function saveColleagues(list, teams = new Map(colleagues().map(c => [c.email.toLowerCase(), c.team]))) {
+async function saveColleagues(list, teams = new Map(colleagues().map(c => [c.email.toLowerCase(), c.team])), tags = colleagueTags(colleagues())) {
   const key = colleaguesKey(), values = localValues, previous = values[key];
-  const next = JSON.stringify(list.map(({ name, email, company }) => ({ name, email, company: company || '', team: teams.get(email.toLowerCase()) || undefined })));
+  const next = JSON.stringify(list.map(({ name, email, company, tags: personTags }) => {
+    const value = personTags === undefined ? tags({ email }) : normalizeColleagueTags(personTags);
+    return { name, email, company: company || '', team: teams.get(email.toLowerCase()) || undefined, tags: value.length ? value : undefined };
+  }));
   localPreferences.setItem(key, next);
   try { await localSave; }
   catch (error) {
@@ -827,7 +874,7 @@ function renderColleagues() {
   const rows = list.map(c => { const p = colleagueData.find(p => p.email.toLowerCase() === c.email.toLowerCase()); return { ...c, status: availabilityLabel(p) }; });
   $('#colleagues-count').textContent = `${rows.filter(c => c.status.kind === 'free').length} ${tr("из")} ${list.length} ${tr("свободны")}`;
   const restoreFocus = preserveListFocus($('#colleagues-list'));
-  const rowHTML = c => `<div class="colleague-row"><button type="button" class="colleague-open" data-action="open-colleague" data-email="${esc(c.email)}">${avatar(c.name, 0, c.email)}<span class="colleague-name"><strong>${esc(c.name)}</strong><small>${esc(c.email)}</small></span></button><span class="availability ${c.status.kind}" title="${esc(c.status.text)}"><i></i>${esc(c.status.text)}</span><button class="icon-button" data-action="plan-colleague" data-email="${esc(c.email)}" aria-label="${tr("Запланировать встречу:")} ${esc(c.name)}" title="${tr("Запланировать встречу")}">${icon('calendar')}</button><button class="icon-button" data-action="remove-colleague" data-email="${esc(c.email)}" aria-label="${tr("Убрать:")} ${esc(c.name)}" title="${tr("Убрать из коллег")}">${icon('close')}</button></div>`;
+  const rowHTML = c => `<div class="colleague-row"><button type="button" class="colleague-open" data-action="open-colleague" data-email="${esc(c.email)}">${avatar(c.name, 0, c.email)}<span class="colleague-name"><strong>${esc(c.name)}</strong><small>${esc(c.email)}</small>${c.tags.length ? `<span class="colleague-tags">${c.tags.map(tag => `<span class="colleague-tag">${esc(tag)}</span>`).join('')}</span>` : ''}</span></button><span class="availability ${c.status.kind}" title="${esc(c.status.text)}"><i></i>${esc(c.status.text)}</span><button class="icon-button" data-action="edit-colleague-tags" data-email="${esc(c.email)}" aria-label="${tr("Изменить теги:")} ${esc(c.name)}" title="${tr("Изменить теги")}">${icon('tag')}</button><button class="icon-button" data-action="plan-colleague" data-email="${esc(c.email)}" aria-label="${tr("Запланировать встречу:")} ${esc(c.name)}" title="${tr("Запланировать встречу")}">${icon('calendar')}</button><button class="icon-button" data-action="remove-colleague" data-email="${esc(c.email)}" aria-label="${tr("Убрать:")} ${esc(c.name)}" title="${tr("Убрать из коллег")}">${icon('close')}</button></div>`;
   $('#colleagues-list').innerHTML = colleagueTeamsHTML(rows, rowHTML) || tr('<p class="form-note">Добавьте людей из общего каталога Exchange кнопкой «+».</p>');
   const createTeam = $('[data-action="new-colleague-team"]');
   if (createTeam) createTeam.disabled = !list.length;
@@ -863,6 +910,8 @@ function plannerFingerprint(form) { return ['start', 'end', 'attendees'].map(nam
 async function runPlanner(button) {
   const form = $('#event-form'); if (!form) return;
   const box = $('#planner-results'), fingerprint = plannerFingerprint(form);
+  const account = state.account, demo = state.demo, generation = state.generation;
+  const current = () => state.account === account && state.demo === demo && state.generation === generation;
   let start, end;
   box.innerHTML = tr('<p class="form-note">Проверяем календарь участников…</p>'); button.disabled = true;
   try {
@@ -870,6 +919,7 @@ async function runPlanner(button) {
     if (!Number.isFinite(+start) || !Number.isFinite(+end) || end <= start || end - start > 86400000) throw new Error(tr('Укажите начало и окончание встречи в пределах суток.'));
     const emails = form.elements.attendees.value.split(/[,;\n]/).map(s => s.trim().toLowerCase()).filter(Boolean);
     const own = state.demo ? 'you@example.com' : (await api('identity')).email;
+    if (!current() || !box.isConnected || plannerFingerprint(form) !== fingerprint) return;
     if (/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(own || '')) emails.push(own.toLowerCase());
     const unique = [...new Set(emails)];
 
@@ -879,13 +929,13 @@ async function runPlanner(button) {
     if (!unique.includes(own?.toLowerCase())) {
       people.push({ email: '__self__', start: from.toISOString(), end: to.toISOString(), blocks: [], error: tr('Нет полных данных занятости') });
     }
-    if (!$('#event-form') || $('#event-form') !== form || plannerFingerprint(form) !== fingerprint) return;
+    if (!current() || !box.isConnected || !$('#event-form') || $('#event-form') !== form || plannerFingerprint(form) !== fingerprint) return;
     const duration = Math.ceil((end - start) / 60000);
     const free = window.asterAvailability.available(people, start, end);
     const suggestions = window.asterAvailability.suggestions(people, start, duration, Date.now(), timeZone);
     const unknown = people.some(p => window.asterAvailability.status(p, +start).kind === 'unknown');
     box.innerHTML = `<div class="planner-verdict ${free ? 'free' : 'busy'}">${free ? tr('Выбранное время свободно у всех проверенных участников') : unknown ? tr('Есть недоступные данные или пересечения — свободное время не подтверждено') : tr('Выбранное время пересекается с занятостью участников')}</div><div class="planner-people">${people.map(p => { const status = availabilityLabel(p, +start); return `<div><strong>${esc(colleagues().find(c => c.email.toLowerCase() === p.email.toLowerCase())?.name || (['__self__', own?.toLowerCase()].includes(p.email) ? tr('Вы') : p.email))}</strong><span class="availability ${status.kind}"><i></i>${esc(status.text)}</span></div>`; }).join('')}</div><h4>${tr("Общее свободное время ·")} ${esc(dateFormat(start, { day: 'numeric', month: 'long' }))}</h4><div class="planner-slots">${suggestions.map(slot => `<button type="button" class="secondary" data-action="planner-slot" data-start="${slot}" data-duration="${duration}">${esc(time(slot))}–${esc(time(new Date(Date.parse(slot) + duration * 60000)))}</button>`).join('') || tr('<p class="form-note">Общих интервалов с 09:00 до 18:00 не найдено. Выберите другой день или проверьте доступ к календарям.</p>')}</div><p class="form-note">${state.demo ? tr('Деморежим: занятость вымышлена. ') : ''}${tr("Проверка с шагом 15 минут, с учётом всей длительности встречи. Ваш календарь включён. Перед отправкой можно проверить время повторно.")}</p>`;
-  } catch (error) { if (box.isConnected && plannerFingerprint(form) === fingerprint) box.innerHTML = `<p class="form-error">${esc(errorText(error))}</p>`; }
+  } catch (error) { if (current() && box.isConnected && plannerFingerprint(form) === fingerprint) box.innerHTML = `<p class="form-error">${esc(errorText(error))}</p>`; }
   finally { button.disabled = false; }
 }
 
@@ -968,7 +1018,8 @@ async function compose(mode = 'new', contact = null, snapshot = null, options = 
   const meetingScopeLabel = meeting && (meeting.scope === 'series' ? tr('весь ряд') : tr('выбранная встреча'));
   const description = meeting
     ? [m.subject, meetingScopeLabel, state.demo && tr('Деморежим: письмо не будет отправлено на сервер.')].filter(Boolean).join(' · ')
-    : state.demo ? tr('Деморежим: письмо не будет отправлено на сервер.') : `${tr("Отправка через корпоративный Exchange по")} ${state.account?.server.startsWith('https:') ? 'HTTPS' : 'HTTP'}.`;
+    : state.demo ? tr('Деморежим: письмо не будет отправлено на сервер.') : '';
+  const transportNote = state.demo ? '' : `<p class="form-note compose-transport-note">${tr("Отправка через корпоративный Exchange по")} ${state.account?.server.startsWith('https:') ? 'HTTPS' : 'HTTP'}.</p>`;
   const meetingNote = meeting && (mode === 'forward'
     ? tr('Exchange перешлёт приглашение с исходной встречей и вложениями. Организатор может запретить пересылку.')
     : tr('Это письмо в обсуждении встречи. Ваш статус участия не изменится.'));
@@ -978,21 +1029,26 @@ async function compose(mode = 'new', contact = null, snapshot = null, options = 
     hasHistory && tr('Предыдущая переписка будет включена в письмо.'),
     mode === 'forward' && tr('При пересылке исходные вложения сохраняются.'),
   ].filter(Boolean).join(' ');
-  modal(meetingTitle || (draftMode ? tr('Продолжить черновик') : mode === 'forward' ? tr('Переслать письмо') : mode.startsWith('reply') ? tr('Ответить') : tr('Новое письмо')), description, `<form id="compose-form"><div class="compose-fields">${field('to', tr('Кому · адреса через запятую'), recipients.to)}${field('cc', tr('Копия'), recipients.cc)}${field('bcc', tr('Скрытая копия'), recipients.bcc || '')}${field('subject', tr('Тема'), draftMode ? m.subject : mode === 'new' ? '' : `${prefix}${m.subject.replace(/^(Re|Fwd):\s*/i, '')}`)}${meetingNote ? `<p class="form-note">${meetingNote}</p>` : ''}${meeting?.automaticRecipients ? `<p class="form-note">${tr('Если оставить поля адресатов пустыми, Exchange подставит получателей ответа.')}</p>` : ''}<div class="compose-message-area"><div class="compose-editor-field" id="compose-editor-field"></div>${hasHistory ? `<details class="compose-history"><summary>${tr("Предыдущая переписка ·")} ${esc(m.from?.name || m.from?.email || m.subject)}</summary><button type="button" class="secondary" id="edit-history">${tr("Редактировать")}</button><p class="form-note">${tr("При редактировании сохраняются текст и форматирование; изображения из цитаты не переносятся.")}</p><div id="compose-history-body"></div></details>` : ''}</div>${useServer ? tr('<p class="form-note">Подпись OWA добавится при отправке:</p><div id="compose-signature-preview"></div>') : ''}<label class="attachment-picker">${icon('clip')}<input id="files" type="file" multiple aria-label="${tr("Прикрепить файлы")}"><span>${tr("Или перетащите файлы в окно письма")}</span></label><div id="picked-files" class="picked-files"></div><p class="form-note">${attachmentNote}</p></div><div class="compose-footer">${formError()}<div class="modal-footer">${meeting && !isComposeWindow ? `<button type="button" class="secondary" data-action="meeting-return">${tr('Назад к карточке')}</button>` : ''}<button type="button" class="secondary" data-action="save-draft">${tr("Сохранить черновик")}</button><button class="primary" type="submit">${icon('send')}${tr("Отправить")}</button></div></div></form>`);
+  modal(meetingTitle || (draftMode ? tr('Продолжить черновик') : mode === 'forward' ? tr('Переслать письмо') : mode.startsWith('reply') ? tr('Ответить') : tr('Новое письмо')), description, `<form id="compose-form"><div class="compose-fields">${field('to', tr('Кому · адреса через запятую'), recipients.to)}${field('cc', tr('Копия'), recipients.cc)}${field('bcc', tr('Скрытая копия'), recipients.bcc || '')}${field('subject', tr('Тема'), draftMode ? m.subject : mode === 'new' ? '' : `${prefix}${m.subject.replace(/^(Re|Fwd):\s*/i, '')}`)}${meetingNote ? `<p class="form-note">${meetingNote}</p>` : ''}${meeting?.automaticRecipients ? `<p class="form-note">${tr('Если оставить поля адресатов пустыми, Exchange подставит получателей ответа.')}</p>` : ''}<div class="compose-message-area"><div class="compose-editor-field" id="compose-editor-field"></div>${hasHistory ? `<details class="compose-history"><summary>${tr("Предыдущая переписка ·")} ${esc(m.from?.name || m.from?.email || m.subject)}</summary><button type="button" class="secondary" id="edit-history">${tr("Редактировать")}</button><p class="form-note">${tr("При редактировании сохраняются текст и форматирование; изображения из цитаты не переносятся.")}</p><div id="compose-history-body"></div></details>` : ''}</div>${useServer ? tr('<p class="form-note">Подпись OWA добавится при отправке:</p><div id="compose-signature-preview"></div>') : ''}<label class="attachment-picker">${icon('clip')}<input id="files" type="file" multiple aria-label="${tr("Прикрепить файлы")}"><span>${tr("Или перетащите файлы в окно письма")}</span></label><div id="picked-files" class="picked-files"></div><p class="form-note">${attachmentNote}</p></div><div class="compose-footer">${transportNote}${formError()}<div class="modal-footer">${meeting && !isComposeWindow ? `<button type="button" class="secondary" data-action="meeting-return">${tr('Назад к карточке')}</button>` : ''}<button type="button" class="secondary" data-action="save-draft">${tr("Сохранить черновик")}</button><button class="primary" type="submit">${icon('send')}${tr("Отправить")}</button></div></div></form>`);
   $('#modal').classList.add('compose-dialog');
+  if (state.demo) $('#modal .modal-header p')?.classList.add('compose-demo-notice');
   if (signatureNotice) toast(signatureNotice);
   composeData = { kind: draftMode ? 'new' : mode, reference: !draftMode && mode !== 'new' && m ? ref(m) : null, attachments: [], signature: useServer ? source : null, draftReference: draftMode ? ref(m) : null, draftOriginal: draftMode ? m : null };
   if (meeting) composeData.meeting = meeting;
   if (options.message) composeData.sourceMessage = m;
   if (snapshot) composeData = { ...snapshot.data, sourceMessage: snapshot.selected, attachments: snapshot.files.map(file => new File([Uint8Array.from(atob(file.content), c => c.charCodeAt(0))], file.name, { type: file.type })) };
 
+  const autoExpanded = !isComposeWindow && (window.innerHeight < 700 || interfaceScale >= 1.5);
+  const expanded = autoExpanded || (!isComposeWindow && localPreferences.getItem('aster-compose-expanded') === 'true');
+  $('#modal').classList.toggle('compose-expanded', expanded);
   const expand = document.createElement('button');
-  expand.type = 'button'; expand.className = 'secondary'; expand.textContent = tr('Развернуть окно');
-  expand.setAttribute('aria-pressed', 'false');
+  expand.type = 'button'; expand.className = 'secondary'; expand.textContent = tr(expanded ? 'Свернуть окно' : 'Развернуть окно');
+  expand.setAttribute('aria-pressed', String(expanded));
   expand.addEventListener('click', () => {
-    const expanded = $('#modal').classList.toggle('compose-expanded');
-    expand.setAttribute('aria-pressed', String(expanded));
-    expand.textContent = expanded ? tr('Свернуть окно') : tr('Развернуть окно');
+    const next = $('#modal').classList.toggle('compose-expanded');
+    expand.setAttribute('aria-pressed', String(next));
+    expand.textContent = next ? tr('Свернуть окно') : tr('Развернуть окно');
+    if (!isComposeWindow) localPreferences.setItem('aster-compose-expanded', String(next));
   });
   $('#modal .modal-header').insertBefore(expand, $('#modal .modal-header > button'));
   if (window.aster && !isComposeWindow) {
@@ -1122,16 +1178,19 @@ async function refreshMcpSettings() {
   toggle.textContent = status.enabled ? tr('Выключить MCP') : tr('Включить MCP');
   panel.querySelector('[data-action="mcp-copy"]').disabled = !status.enabled || status.changing;
   panel.querySelector('[data-mcp-status]').textContent = status.enabled ? tr('MCP включён') : tr('MCP выключен');
+  const overview = panel.querySelector('[data-mcp-overview]');
+  if (overview) overview.dataset.state = status.enabled ? 'on' : 'off';
   panel.querySelector('[data-mcp-config]').value = status.configuration;
   panel.querySelector('[data-mcp-instructions]').value = status.instructions;
   panel.querySelector('[data-action="mcp-copy-instructions"]').disabled = false;
   const permissions = panel.querySelector('[data-mcp-permissions]');
   const labels = [['deny', 'Запрещено'], ['confirm', 'С подтверждением'], ['allow', 'Разрешено']];
   if (!permissions.children.length) {
-    permissions.innerHTML = (status.access || []).map(({ key, label }) => `<label class="field"><span>${esc(tr(label))}</span><select data-mcp-mode="${esc(key)}">${labels.map(([mode, label]) => `<option value="${mode}">${tr(label)}</option>`).join('')}</select></label>`).join('');
+    permissions.innerHTML = (status.access || []).map(({ key, label }) => `<label class="mcp-permission"><span>${esc(tr(label))}</span><select data-mcp-mode="${esc(key)}">${labels.map(([mode, label]) => `<option value="${mode}">${tr(label)}</option>`).join('')}</select></label>`).join('');
   }
   for (const select of permissions.querySelectorAll('[data-mcp-mode]')) {
     select.value = status.access.find(({ key }) => key === select.dataset.mcpMode).mode;
+    select.dataset.mode = select.value;
     select.disabled = status.changing;
   }
 }
@@ -1155,11 +1214,19 @@ function selectSettingsTab(selected) {
   if (ruleSave) ruleSave.hidden = selected.id !== 'settings-tab-rules' || ruleSave.dataset.editing !== 'true';
   if (autoRepliesSave) autoRepliesSave.hidden = selected.id !== 'settings-tab-auto-replies';
   if (settingsSave) settingsSave.hidden = ['settings-tab-auto-replies', 'settings-tab-mcp', 'settings-tab-rules'].includes(selected.id);
+  let activePanel = null;
   for (const tab of form.querySelectorAll('[role="tab"]')) {
     const active = tab === selected;
     tab.setAttribute('aria-selected', String(active));
     tab.tabIndex = active ? 0 : -1;
-    form.querySelector(`#${tab.getAttribute('aria-controls')}`).hidden = !active;
+    const panel = form.querySelector(`#${tab.getAttribute('aria-controls')}`);
+    panel.hidden = !active;
+    if (active) activePanel = panel;
+  }
+  // Opening a section acknowledges its "Новое" markers for the rest of this dialog session.
+  for (const node of [selected, activePanel]) {
+    if (!node || typeof node.querySelectorAll !== 'function') continue;
+    for (const badge of node.querySelectorAll('.settings-new')) badge.remove();
   }
   if (selected.id === 'settings-tab-signature' && form.elements.syncSignature.checked && !serverSignature) void refreshSignatureField();
   if (selected.id === 'settings-tab-rules' && !form.querySelector('#settings-panel-rules').dataset.loaded) { form.querySelector('#settings-panel-rules').dataset.loaded = 'true'; form.querySelector('[data-rules-load]').click(); }
@@ -1171,11 +1238,17 @@ async function settingsModal() {
   const p = notificationPreferences, work = window.asterWorkSchedule.normalize(p.workSchedule);
   const checkbox = (name, text, value) => `<label class="checkbox"><input type="checkbox" name="${name}" ${value ? 'checked' : ''}>${text}</label>`;
   const sections = [['general', tr('Общие')], ['mcp', tr('MCP · Агенты')], ['modules', tr('Модули')], ['signature', tr('Подпись')], ['auto-replies', tr('Автоответы')], ['rules', tr('Правила')], ['notifications', tr('Уведомления')], ['account', tr('Аккаунт')]];
+  const freshSettings = localPreferences.getItem('aster-settings-seen') !== SETTINGS_SEEN_VERSION;
+  settingsSeenPending = freshSettings;
+  const newBadge = freshSettings ? ` <span class="settings-new">${tr('Новое')}</span>` : '';
+  const newSection = id => ['mcp', 'modules', 'auto-replies', 'rules'].includes(id) ? newBadge : '';
+  const whatsNew = freshSettings ? `<div class="settings-whats-new"><h3 class="settings-heading">${tr('Что нового')}</h3><p class="form-note">${tr('В последних версиях добавились MCP, автоответы, правила, рабочие дни и часы, раздел «Ваш день», настройка навигации, модули и обновления.')}</p></div>` : '';
   modal(tr('Настройки Aster'), '', `<form id="settings-form">
     <select class="settings-section-picker" aria-label="${tr("Разделы настроек")}">${sections.map(([id, label]) => `<option value="settings-tab-${id}">${label}</option>`).join('')}</select>
     <div class="settings-tabs" role="tablist" aria-label="${tr("Разделы настроек")}">
-      ${sections.map(([id, label], index) => `<button type="button" id="settings-tab-${id}" role="tab" aria-controls="settings-panel-${id}" aria-selected="${index === 0}" tabindex="${index === 0 ? 0 : -1}" data-action="settings-tab">${label}</button>`).join('')}
+      ${sections.map(([id, label], index) => `<button type="button" id="settings-tab-${id}" role="tab" aria-controls="settings-panel-${id}" aria-selected="${index === 0}" tabindex="${index === 0 ? 0 : -1}" data-action="settings-tab">${label}${newSection(id)}</button>`).join('')}
     </div>
+    <div id="settings-search-status" class="settings-search-status" role="status" hidden></div>
     <div class="settings-panels">
     <section id="settings-panel-general" role="tabpanel" aria-labelledby="settings-tab-general" tabindex="0">
     <h3 class="settings-section-title">${tr("Оформление и навигация")}</h3>
@@ -1188,51 +1261,70 @@ async function settingsModal() {
     <label class="field"><span>${tr('Отображение писем')}</span><select name="mailGrouping"><option value="messages">${tr('Отдельные письма')}</option><option value="threads" ${mailThreadsEnabled() ? 'selected' : ''}>${tr('Беседы')}</option></select></label>
     <label class="field"><span>${tr('Отмена отправки')}</span><select name="undoSendSeconds">${[0, 5, 10, 20, 30].map(seconds => `<option value="${seconds}" ${undoSendSeconds() === seconds ? 'selected' : ''}>${seconds ? `${seconds} ${tr('сек.')}` : tr('Выключена')}</option>`).join('')}</select></label>
     <p class="form-note">${tr('В течение выбранного времени письмо остаётся в редакторе и его отправку можно отменить.')}</p>
-    <h3 class="settings-heading">${tr('Ваш день')}</h3>
+    <h3 class="settings-heading">${tr('Ваш день')}${newBadge}</h3>
     <div class="day-settings-options">${daySummarySections.map(([key, label]) => checkbox(`day-${key}`, tr(label), showDaySection(key))).join('')}</div>
     ${textField('dayNote', tr('Заметка на экране «Ваш день»'), daySummaryNote())}
     <h3 class="settings-heading">${tr("Дата и время")}</h3>
     <label class="field"><span>${tr("Часовой пояс")}</span><select name="timeZone"><option value="system" ${timeZone === 'system' ? 'selected' : ''}>${tr("Как на компьютере ·")} ${esc(T.zone())}</option>${zones.map(zone => `<option value="${esc(zone)}" ${timeZone === zone ? 'selected' : ''}>${esc(zone.replaceAll('_', ' '))}</option>`).join('')}</select></label>
     <p class="form-note">${tr("Пояс применяется к календарю, письмам, виджету и времени создания встреч. Отсчёт до встречи не зависит от пояса отображения. «Как на компьютере» следует системным настройкам.")}</p>
-    <h3 class="settings-heading">${tr('Рабочие дни и часы')}</h3>
+    <h3 class="settings-heading">${tr('Рабочие дни и часы')}${newBadge}</h3>
     <div class="work-days">${[[1, tr('Пн')], [2, tr('Вт')], [3, tr('Ср')], [4, tr('Чт')], [5, tr('Пт')], [6, tr('Сб')], [0, tr('Вс')]].map(([day, label]) => `<label><input type="checkbox" name="workDay" value="${day}" ${work.days.includes(day) ? 'checked' : ''}>${label}</label>`).join('')}</div>
     <div class="form-row"><label class="field"><span>${tr('Начало рабочего дня')}</span><input type="time" name="workStart" value="${work.start}" required></label><label class="field"><span>${tr('Конец рабочего дня')}</span><input type="time" name="workEnd" value="${work.end}" required></label></div>
     <p class="form-note">${tr('Расписание ограничено рабочими часами и расширяется для встреч вне них. В виджете сегодня видны последние два часа и оставшаяся часть дня. Часы заданы в выбранном часовом поясе; настройки Exchange не изменяются.')}</p>
-    <h3 class="settings-heading">${tr("Навигация")}</h3>
+    <h3 class="settings-heading">${tr("Навигация")}${newBadge}</h3>
     <label class="field"><span>${tr("Расположение меню")}</span><select name="navigationPlacement"><option value="sidebar" ${navigationPlacement === 'sidebar' ? 'selected' : ''}>${tr("Слева · под папками, над аккаунтом")}</option><option value="bottom" ${navigationPlacement === 'bottom' ? 'selected' : ''}>${tr("Внизу окна · горизонтальная панель")}</option></select></label>
     <button class="secondary" type="button" data-action="welcome-tour">${tr('Краткий обзор Aster')}</button>
+    ${whatsNew}
     </section>
     <section id="settings-panel-modules" role="tabpanel" aria-labelledby="settings-tab-modules" tabindex="0" hidden>${moduleSettingsMarkup()}</section>
     <section id="settings-panel-mcp" role="tabpanel" aria-labelledby="settings-tab-mcp" tabindex="0" hidden>
     <h3 class="settings-section-title">${tr('Подключить AI-агента к Aster Mail')}</h3>
-    <p class="form-note">${tr('Агент на этом компьютере сможет искать письма, отправлять ответы, работать с папками, правилами и встречами через MCP.')}</p>
-    <p data-mcp-status role="status">${window.aster ? tr('Загрузка…') : tr('MCP доступен в настольном приложении Aster Mail.')}</p>
-    <button type="button" class="secondary" data-action="mcp-toggle" disabled>${tr('Включить MCP')}</button>
-    ${window.aster ? `<details><summary>${tr('Разрешения MCP')}</summary>
-    <div data-mcp-permissions></div>
-    <button type="button" class="secondary" data-action="mcp-journal">${tr('Журнал MCP')}</button></details>` : ''}
+    <div class="mcp-overview" data-mcp-overview data-state="${window.aster ? 'loading' : 'unavailable'}">
+      <div class="mcp-overview-text">
+        <p class="mcp-status" data-mcp-status role="status">${window.aster ? tr('Загрузка…') : tr('MCP доступен в настольном приложении Aster Mail.')}</p>
+        <p class="form-note">${tr('Агент на этом компьютере сможет искать письма, отправлять ответы, работать с папками, правилами и встречами через MCP.')}</p>
+      </div>
+      <button type="button" class="secondary mcp-toggle" data-action="mcp-toggle" disabled>${tr('Включить MCP')}</button>
+    </div>
+    ${window.aster ? `<details class="mcp-card mcp-disclosure">
+      <summary>${tr('Разрешения MCP')}</summary>
+      <p class="form-note">${tr('Выберите, что агенту разрешено делать сразу, а что — только после вашего подтверждения.')}</p>
+      <div class="mcp-permissions" data-mcp-permissions></div>
+      <div class="mcp-actions"><button type="button" class="secondary" data-action="mcp-journal">${tr('Журнал MCP')}</button></div>
+    </details>` : ''}
     <h3 class="settings-heading">${tr('Как подключить')}</h3>
-    <details><summary>${tr('Требования и проверка подключения')}</summary>
-    <ol class="form-note">
-      <li>${tr('Установите Node.js 22 или новее на этом компьютере. Команда node должна быть доступна вашему агенту.')}</li>
-      <li>${tr('Включите MCP кнопкой выше и скопируйте конфигурацию. Aster Mail должен оставаться запущенным.')}</li>
-      <li>${tr('В настройках агента добавьте MCP-сервер с транспортом stdio. Вставьте JSON или перенесите поля command и args в формат вашего harness. Если node не найден, укажите полный путь к нему.')}</li>
-      <li>${tr('Подключите Exchange в Aster и перезапустите MCP-подключение в агенте. Попросите его найти письмо от нужного отправителя. Демо-почта через MCP недоступна.')}</li>
-    </ol>
-    </details>
-    <label class="field"><span>${tr('Ваш агент / harness')}</span><select data-mcp-harness>${[['claude', 'Claude Code'], ['claude-desktop', 'Claude Desktop'], ['codex', 'Codex'], ['dsh', 'DeepSeek Harness (dsh)'], ['continue', 'Continue'], ['kilo', 'Kilo Code'], ['json', tr('Другой harness · JSON')]].map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
-    <p class="form-note">${tr('Скопируйте 5 строк и вставьте в чат агента — он настроит подключение.')}</p>
-    <button type="button" class="primary" data-action="mcp-copy-instructions" disabled>${tr('Скопировать инструкцию для агента')}</button>
-    <details><summary>${tr('Текст задачи для агента')}</summary><label class="field"><span>${tr('Готовая задача для агента')}</span><textarea data-mcp-instructions rows="5" readonly spellcheck="false"></textarea></label></details>
-    <details><summary>${tr('Ручная настройка и конфигурация')}</summary>
-    <p class="form-note" data-mcp-guide></p>
-    <button type="button" class="secondary" data-action="link" data-mcp-source>${tr('Официальная инструкция агента')}</button>
-    <button type="button" class="secondary" data-action="mcp-copy" disabled>${tr('Скопировать конфигурацию MCP')}</button>
-    <label class="field"><span>${tr('Конфигурация для выбранного агента')}</span><textarea data-mcp-config rows="8" readonly spellcheck="false" aria-label="${tr('Конфигурация для выбранного агента')}"></textarea></label>
-    <p class="form-note">${tr('Если node не найден, замените его полным путём к Node.js. Используйте путь к скрипту из конфигурации, не путь к приложению. После подключения попросите агента вызвать get_account и найти письмо от нужного отправителя.')}</p>
-    </details>
-    <p class="form-note">${tr('Выбранное состояние MCP сохраняется после перезапуска и обновления Aster. Доступ можно выключить здесь или в меню MCP.')}</p>
-    <p class="form-note">${tr('Пароль Exchange агенту не передаётся. По умолчанию доступны состояние подключения и чтение почты, контактов и календаря.')}</p>
+    <div class="mcp-flow">
+      <div class="mcp-card mcp-step">
+        <h4 class="mcp-step-title"><span class="mcp-step-number" aria-hidden="true">1</span>${tr('Ваш агент / harness')}</h4>
+        <div class="field"><select data-mcp-harness aria-label="${tr('Ваш агент / harness')}">${[['claude', 'Claude Code'], ['claude-desktop', 'Claude Desktop'], ['codex', 'Codex'], ['dsh', 'DeepSeek Harness (dsh)'], ['continue', 'Continue'], ['kilo', 'Kilo Code'], ['json', tr('Другой harness · JSON')]].map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></div>
+        <p class="form-note">${tr('Скопируйте 5 строк и вставьте в чат агента — он настроит подключение.')}</p>
+        <div class="mcp-actions"><button type="button" class="primary" data-action="mcp-copy-instructions" disabled>${tr('Скопировать инструкцию для агента')}</button></div>
+        <details class="mcp-subdetails"><summary>${tr('Текст задачи для агента')}</summary><label class="field"><span>${tr('Готовая задача для агента')}</span><textarea class="mcp-code" data-mcp-instructions rows="5" readonly spellcheck="false"></textarea></label></details>
+      </div>
+      <details class="mcp-card mcp-disclosure">
+        <summary><span class="mcp-step-number" aria-hidden="true">2</span>${tr('Ручная настройка и конфигурация')}</summary>
+        <p class="form-note" data-mcp-guide></p>
+        <div class="mcp-actions">
+          <button type="button" class="secondary" data-action="link" data-mcp-source>${tr('Официальная инструкция агента')}</button>
+          <button type="button" class="secondary" data-action="mcp-copy" disabled>${tr('Скопировать конфигурацию MCP')}</button>
+        </div>
+        <label class="field"><span>${tr('Конфигурация для выбранного агента')}</span><textarea class="mcp-code" data-mcp-config rows="8" readonly spellcheck="false" aria-label="${tr('Конфигурация для выбранного агента')}"></textarea></label>
+        <p class="form-note">${tr('Если node не найден, замените его полным путём к Node.js. Используйте путь к скрипту из конфигурации, не путь к приложению. После подключения попросите агента вызвать get_account и найти письмо от нужного отправителя.')}</p>
+      </details>
+      <details class="mcp-card mcp-disclosure">
+        <summary><span class="mcp-step-number" aria-hidden="true">3</span>${tr('Требования и проверка подключения')}</summary>
+        <ol class="form-note mcp-requirements">
+          <li>${tr('Установите Node.js 22 или новее на этом компьютере. Команда node должна быть доступна вашему агенту.')}</li>
+          <li>${tr('Включите MCP кнопкой выше и скопируйте конфигурацию. Aster Mail должен оставаться запущенным.')}</li>
+          <li>${tr('В настройках агента добавьте MCP-сервер с транспортом stdio. Вставьте JSON или перенесите поля command и args в формат вашего harness. Если node не найден, укажите полный путь к нему.')}</li>
+          <li>${tr('Подключите Exchange в Aster и перезапустите MCP-подключение в агенте. Попросите его найти письмо от нужного отправителя. Демо-почта через MCP недоступна.')}</li>
+        </ol>
+      </details>
+    </div>
+    <div class="mcp-footnotes">
+      <p class="form-note">${tr('Выбранное состояние MCP сохраняется после перезапуска и обновления Aster. Доступ можно выключить здесь или в меню MCP.')}</p>
+      <p class="form-note">${tr('Пароль Exchange агенту не передаётся. По умолчанию доступны состояние подключения и чтение почты, контактов и календаря.')}</p>
+    </div>
     </section>
     <section id="settings-panel-rules" role="tabpanel" aria-labelledby="settings-tab-rules" tabindex="0" hidden>${mailRulesMarkup()}</section>
     <section id="settings-panel-auto-replies" role="tabpanel" aria-labelledby="settings-tab-auto-replies" tabindex="0" hidden>${autoRepliesMarkup()}</section>
@@ -1279,9 +1371,9 @@ async function settingsModal() {
     <p class="form-note">${state.account ? `${tr("Аккаунт:")} ${esc(state.account.username)} · ${esc(state.account.server)}` : state.demo ? tr('Сейчас открыт демонстрационный аккаунт.') : tr('Аккаунт Exchange пока не подключён.')}</p>
     <button class="secondary ${state.account ? 'danger' : ''}" type="button" data-action="${state.account ? 'disconnect' : 'connect'}">${state.account ? tr('Выйти и удалить пароль') : tr('Подключить Exchange')}</button>
     ${state.account ? `<button class="secondary" type="button" data-action="connect-compatibility">${tr('Изменить режим подключения…')}</button>` : ''}
-    <h3 class="settings-heading">${tr("Данные на компьютере")}</h3>
+    <h3 class="settings-heading">${tr("Данные на компьютере")}${newBadge}</h3>
     <p class="form-note">${tr("Подпись, коллеги и настройки сохраняются зашифрованными и удаляются при выходе. Кэш почты хранится только в памяти текущей сессии (до 24 МиБ). При открытии вложения создаётся временная копия для системного приложения; при выходе из аккаунта или завершении Aster она удаляется. При выходе кэш очищается.")}</p>
-    <h3 class="settings-heading">${tr("Приложение")}</h3>
+    <h3 class="settings-heading">${tr("Приложение")}${newBadge}</h3>
     ${checkbox('debugErrors', tr('Debug errors · технические сведения об ошибках'), p.debugErrors)}
     <p class="form-note">${tr('По умолчанию показываются понятные сообщения. Этот флаг добавляет технические коды ошибок; содержимое писем и пароли не выводятся.')}</p>
     <button class="secondary" type="button" data-action="updates">${tr("Обновления Aster Mail")}</button>
@@ -1289,6 +1381,11 @@ async function settingsModal() {
     </div>
     <div class="settings-footer">${formError()}<div class="modal-footer"><button class="secondary" type="button" data-action="close">${tr("Отмена")}</button><button type="button" class="primary" id="auto-replies-save" disabled hidden>${tr('Сохранить автоответы в Exchange')}</button><button type="button" class="primary" data-rule-save disabled hidden>${tr('Сохранить правило в Exchange')}</button><button class="primary" type="submit">${tr("Сохранить")}</button></div></div></form>`);
   $('#modal').classList.add('settings-dialog');
+  setupSettingsSearch();
+  $('.settings-panels')?.addEventListener('scroll', event => {
+    const active = [...event.currentTarget.querySelectorAll('[role="tabpanel"]')].find(panel => !panel.hidden);
+    if (active && typeof active.querySelectorAll === 'function') for (const badge of active.querySelectorAll('.settings-new')) badge.remove();
+  }, { passive: true });
   $('.settings-section-picker').addEventListener('change', event => selectSettingsTab(document.getElementById(event.target.value)));
   receivePresentation(p);
   $('#settings-form').elements.dayNote.maxLength = 1000;
@@ -1297,7 +1394,7 @@ async function settingsModal() {
   void refreshModuleList().catch(showError);
   $('#settings-form').addEventListener('keydown', event => {
     if (!event.target.matches('[role="tab"]')) return;
-    const tabs = [...event.currentTarget.querySelectorAll('[role="tab"]')];
+    const tabs = [...event.currentTarget.querySelectorAll('[role="tab"]:not([hidden])')];
     const index = tabs.indexOf(event.target);
     let next;
     if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
@@ -1310,6 +1407,154 @@ async function settingsModal() {
     tabs[next].focus();
   });
   if (syncSignature && serverSignature) renderSignaturePreview($('#signature-preview'), serverSignature);
+}
+const SETTINGS_SEEN_VERSION = 'polish-ui-audit';
+function settingsSearchCandidates(form) {
+  return [...form.querySelectorAll('.settings-panels .settings-section-title, .settings-panels .settings-heading, .settings-panels h4, .settings-panels summary, .settings-panels .field > span, .settings-panels label.checkbox, .settings-panels .work-days label, .settings-panels .day-settings-options label')]
+    .filter(node => !node.classList.contains('settings-whats-new') && !node.closest('.settings-whats-new') && !node.closest('.rules-senders'));
+}
+function settingsUnwrapMarks(root) {
+  for (const mark of root.querySelectorAll('mark.settings-match')) {
+    const parent = mark.parentNode;
+    parent.replaceChild(document.createTextNode(mark.textContent), mark);
+    parent.normalize();
+  }
+}
+function settingsTextOf(node) {
+  let out = '';
+  for (const child of node.childNodes) {
+    if (child.nodeType === 3) out += child.nodeValue;
+    else if (child.nodeType === 1 && !child.classList.contains('settings-new')) out += settingsTextOf(child);
+  }
+  return out;
+}
+function settingsHighlight(node, query) {
+  if (!query) return false;
+  let matched = false;
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, { acceptNode: text => text.nodeValue.toLowerCase().includes(query) && !text.parentElement.closest('.settings-new, mark') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
+  const texts = [];
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) texts.push(text);
+  for (const text of texts) {
+    const value = text.nodeValue, lower = value.toLowerCase();
+    if (!lower.includes(query) || !text.parentNode) continue;
+    const fragment = document.createDocumentFragment();
+    let start = 0, index;
+    while ((index = lower.indexOf(query, start)) >= 0) {
+      if (index > start) fragment.append(value.slice(start, index));
+      const mark = document.createElement('mark');
+      mark.className = 'settings-match';
+      mark.textContent = value.slice(index, index + query.length);
+      fragment.append(mark);
+      matched = true;
+      start = index + query.length;
+    }
+    if (start < value.length) fragment.append(value.slice(start));
+    text.parentNode.replaceChild(fragment, text);
+  }
+  return matched;
+}
+function settingsSearchSync(state) {
+  const { form, input, status } = state;
+  const query = input.value.trim().toLowerCase();
+  const panels = form.querySelector('.settings-panels');
+  const picker = form.querySelector('.settings-section-picker');
+  const tabs = [...form.querySelectorAll('[role="tab"]')];
+  settingsUnwrapMarks(panels);
+  for (const tab of tabs) {
+    settingsUnwrapMarks(tab);
+    tab.hidden = false;
+    tab.disabled = false;
+  }
+  for (const option of picker?.options || []) {
+    option.hidden = false;
+    option.disabled = false;
+  }
+  status.textContent = '';
+  status.hidden = !query;
+  if (!query) return;
+  const hits = settingsSearchCandidates(form).filter(node => settingsTextOf(node).toLowerCase().includes(query));
+  const tabMatches = new Map();
+  let tabHits = 0;
+  for (const tab of tabs) {
+    const panel = document.getElementById(tab.getAttribute('aria-controls'));
+    const matched = settingsTextOf(tab).toLowerCase().includes(query);
+    tabMatches.set(tab, { panel, matched });
+    if (matched) tabHits++;
+  }
+  const panelHits = new Map();
+  for (const hit of hits) {
+    const panel = hit.closest('[role="tabpanel"]');
+    if (panel) panelHits.set(panel.id, (panelHits.get(panel.id) || 0) + 1);
+  }
+  const total = hits.length + tabHits;
+  if (!total) {
+    status.textContent = tr('Ничего не найдено.');
+    return;
+  }
+  for (const hit of hits) settingsHighlight(hit, query);
+  for (const [tab, info] of tabMatches) {
+    if (info.matched) settingsHighlight(tab, query);
+    if (!info.matched && !panelHits.get(info.panel?.id)) {
+      tab.hidden = true;
+      const option = picker?.querySelector(`option[value="${tab.id}"]`);
+      if (option) option.hidden = true;
+    }
+  }
+  for (const [tab, info] of tabMatches) {
+    if (tab.hidden && tab.getAttribute('aria-selected') === 'true') {
+      const first = [...tabMatches.keys()].find(item => !item.hidden);
+      if (first) {
+        selectSettingsTab(first);
+        if (picker) picker.value = first.id;
+      }
+      break;
+    }
+  }
+  status.textContent = `${tr('Найдено настроек:')} ${total}`;
+}
+function teardownSettingsSearch() {
+  if (settingsSearchState?.timer) clearTimeout(settingsSearchState.timer);
+  settingsSearchState?.observer?.disconnect();
+  settingsSearchState = null;
+}
+function setupSettingsSearch() {
+  teardownSettingsSearch();
+  const form = $('#settings-form');
+  if (!form) return;
+  const input = document.createElement('input');
+  input.type = 'search';
+  input.id = 'settings-search';
+  input.className = 'settings-search';
+  input.placeholder = tr('Поиск по настройкам');
+  input.setAttribute('aria-label', tr('Поиск по настройкам'));
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  $('#modal .modal-header').insertBefore(input, $('#modal .modal-header > button'));
+  const state = { form, input, status: form.querySelector('#settings-search-status'), timer: 0, observer: null, applying: false };
+  state.run = () => {
+    state.applying = true;
+    try { settingsSearchSync(state); }
+    finally { state.observer?.takeRecords(); state.applying = false; }
+  };
+  input.addEventListener('input', () => {
+    clearTimeout(state.timer);
+    state.timer = setTimeout(state.run, 100);
+  });
+  input.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !input.value) return;
+    event.preventDefault();
+    event.stopPropagation();
+    input.value = '';
+    state.run();
+    input.focus();
+  });
+  state.observer = new MutationObserver(() => {
+    if (state.applying || !input.value.trim() || settingsSearchState !== state) return;
+    clearTimeout(state.timer);
+    state.timer = setTimeout(state.run, 100);
+  });
+  state.observer.observe(form.querySelector('.settings-panels'), { childList: true, subtree: true, characterData: true });
+  settingsSearchState = state;
 }
 async function submitForm(form, operation) {
   if (modalBusy) return;
@@ -1583,6 +1828,7 @@ async function handleAction(button) {
   }
   if (action === 'remove-colleague') { await saveColleagues(colleagues().filter(c => c.email !== button.dataset.email)); renderColleagues(); return; }
   if (action === 'new-colleague-team' || action === 'edit-colleague-team') return colleagueTeamModal(button.dataset.team || '');
+  if (action === 'edit-colleague-tags') return colleagueTagsModal(button.dataset.email || '');
   if (action === 'empty-trash') return emptyTrashModal();
   if (action === 'refresh-colleagues') return refreshColleagues();
   if (action === 'toggle-colleagues') { const list = $('#colleagues-list'); list.hidden = !list.hidden; button.setAttribute('aria-expanded', String(!list.hidden)); button.setAttribute('aria-label', list.hidden ? tr('Развернуть список коллег') : tr('Свернуть список коллег')); return; }
@@ -1614,6 +1860,7 @@ async function handleAction(button) {
   }
   if (action === 'open-mail-person') return openMailPerson(button);
   if (action === 'refresh-card-contact') { const context = currentContactCard(); if (context) return openContactCard(context.person, true); return; }
+  if (action === 'edit-card-tags') { const context = currentContactCard(); if (context) return colleagueTagsModal(context.person.email); return; }
   if (action === 'write-card-contact' || action === 'pin-card-contact') {
     const context = currentContactCard();
     if (!context) return;
@@ -1702,29 +1949,49 @@ $('#modal').addEventListener('cancel', event => {
   if (!modalBusy && confirmDiscardChanges()) void closeComposeDialog();
 });
 const sidebarResize = $('#sidebar-resize');
-let sidebarDrag = null;
+let sidebarDrag = null, sidebarEdgeClickSuppressed = false;
+function toggleSidebarEdge() {
+  sidebarCollapsed = !document.body.classList.contains('sidebar-collapsed');
+  compactSidebarExpanded = !sidebarCollapsed && window.innerWidth <= 900;
+  localPreferences.setItem('aster-sidebar-collapsed', String(sidebarCollapsed));
+  renderSidebar();
+}
 sidebarResize.addEventListener('pointerdown', event => {
   if (event.button !== 0) return;
-  sidebarDrag = { x: event.clientX, collapsed: sidebarCollapsed };
+  sidebarEdgeClickSuppressed = false;
+  sidebarDrag = { x: event.clientX, collapsed: sidebarCollapsed, moved: false };
   sidebarResize.setPointerCapture(event.pointerId);
   document.body.classList.add('sidebar-dragging');
 });
 sidebarResize.addEventListener('pointermove', event => {
   if (!sidebarDrag) return;
   const delta = event.clientX - sidebarDrag.x;
+  if (Math.abs(delta) > 4) sidebarDrag.moved = true;
+  if (!sidebarDrag.moved) return;
   const collapsed = sidebarDrag.collapsed ? delta < 32 : delta <= -32;
   if (collapsed !== sidebarCollapsed) { sidebarCollapsed = collapsed; compactSidebarExpanded = !collapsed; renderSidebar(); }
 });
 function finishSidebarDrag(event) {
   if (!sidebarDrag) return;
+  const { moved } = sidebarDrag;
   if (event.type === 'pointercancel') { sidebarCollapsed = sidebarDrag.collapsed; renderSidebar(); }
   sidebarDrag = null; document.body.classList.remove('sidebar-dragging');
+  if (moved) sidebarEdgeClickSuppressed = true;
   localPreferences.setItem('aster-sidebar-collapsed', String(sidebarCollapsed));
 }
 sidebarResize.addEventListener('pointerup', finishSidebarDrag);
 sidebarResize.addEventListener('pointercancel', finishSidebarDrag);
 sidebarResize.addEventListener('lostpointercapture', finishSidebarDrag);
+sidebarResize.addEventListener('click', () => {
+  if (sidebarEdgeClickSuppressed) { sidebarEdgeClickSuppressed = false; return; }
+  toggleSidebarEdge();
+});
 sidebarResize.addEventListener('keydown', event => {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    toggleSidebarEdge();
+    return;
+  }
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
   event.preventDefault(); sidebarCollapsed = ['ArrowLeft', 'Home'].includes(event.key); compactSidebarExpanded = !sidebarCollapsed;
   localPreferences.setItem('aster-sidebar-collapsed', String(sidebarCollapsed)); renderSidebar();
@@ -1743,6 +2010,7 @@ document.addEventListener('change', event => {
   if (event.target.matches('[data-mcp-mode]')) {
     const select = event.target;
     select.disabled = true;
+    select.dataset.mode = select.value;
     void api('setMcpMode', { key: select.dataset.mcpMode, mode: select.value })
       .catch(showError).finally(() => refreshMcpSettings().catch(showError));
   }
@@ -1836,7 +2104,8 @@ document.addEventListener('submit', event => {
       const sections = daySummarySections.filter(([key]) => data[`day-${key}`]).map(([key]) => key);
       const note = String(data.dayNote || '').slice(0, 1000);
       const dayChanged = workChanged || note !== daySummaryNote() || daySummarySections.some(([key]) => showDaySection(key) !== sections.includes(key));
-      const repaint = state.view === 'calendar' && workChanged || next.timeZone !== timeZone || next.theme !== state.theme || next.language !== window.asterI18n.language || nextPlacement !== navigationPlacement;
+      const zoneChanged = next.timeZone !== timeZone;
+      const repaint = state.view === 'calendar' && workChanged || zoneChanged || next.theme !== state.theme || next.language !== window.asterI18n.language || nextPlacement !== navigationPlacement;
       const { blockExternalImages, imageAllow, imageDeny } = notificationPreferences;
       notificationPreferences = window.aster ? await api('saveNotifications', next) : { ...next, meetingReminders: notificationPreferences.meetingReminders || [] };
       const imagesChanged = (blockExternalImages === true) !== notificationPreferences.blockExternalImages ||
@@ -1852,7 +2121,7 @@ document.addEventListener('submit', event => {
         'aster-day-sections': sections.join(','),
         'aster-day-note': note,
       });
-      if (dayChanged || next.timeZone !== timeZone) invalidateDaySummary();
+      if (dayChanged || zoneChanged) invalidateDaySummary();
       await applyInterfaceScale(data.interfaceScale);
       timeZone = next.timeZone; localPreferences.setItem('aster-time-zone', timeZone);
       miniMonthCursor = null;
@@ -1866,7 +2135,7 @@ document.addEventListener('submit', event => {
       if (!ready()) welcome();
       else if (repaint) {
         if (state.view === 'mail') renderMail();
-        else if (state.view === 'calendar') renderCalendar();
+        else if (state.view === 'calendar') { if (zoneChanged) await loadView(); else renderCalendar(); }
         else renderContacts();
       } else if (state.view === 'mail') {
         if (groupingChanged) renderMessages();
@@ -1910,6 +2179,16 @@ function applyAccount(value) {
   state.mailSearch = null;
   window.asterMailFind?.reset();
   state.generation++; messageOpenSequence++; readingMessages.clear();
+  state.mailViewKey = null;
+  if (typeof resetMailRefreshState === 'function') resetMailRefreshState();
+  if (typeof resetMailBatchState === 'function') resetMailBatchState();
+  if (typeof cancelComposeRecovery === 'function') cancelComposeRecovery();
+  if (typeof cancelComposeSendDelay === 'function') cancelComposeSendDelay();
+  if (typeof modalBusy !== 'undefined') modalBusy = false;
+  if (typeof pendingMcpPreferences !== 'undefined') pendingMcpPreferences = null;
+  const activeModal = $('#modal');
+  if (activeModal?.open && typeof activeModal.close === 'function') activeModal.close();
+  if (typeof toastTimer !== 'undefined') { clearTimeout(toastTimer); toastTimer = undefined; const toastNode = $('#toast'); if (toastNode) toastNode.hidden = true; }
   connectedModules = [];
   localValues = value?.localData || {}; localSave = Promise.resolve();
   const { localData, notifications, ...identity } = value || {};
@@ -2038,6 +2317,11 @@ for (const name of ['input', 'change']) document.addEventListener(name, event =>
 });
 $('#modal').addEventListener('close', () => {
   if ($('#modal').open) return;
+  if (typeof teardownSettingsSearch === 'function') teardownSettingsSearch();
+  if (typeof settingsSeenPending !== 'undefined' && settingsSeenPending) {
+    settingsSeenPending = false;
+    localPreferences.setItem('aster-settings-seen', SETTINGS_SEEN_VERSION);
+  }
   watchPageEnds($('#modal'));
   composeData?.editor?.dispose();
   if (typeof unmountModuleViews === 'function') unmountModuleViews(); closeAttachmentPreview(); setModalDirty(false); resumeConnectionReads();

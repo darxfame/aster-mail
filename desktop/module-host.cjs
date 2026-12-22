@@ -218,7 +218,7 @@ class ModuleHost {
     const network = this.electron.session.fromPartition(`aster-module-network-${crypto.randomUUID()}`, { cache: false });
     const webPreferences = { session: isolated, preload: path.join(__dirname, 'module-preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInWorker: false, webSecurity: true, webviewTag: false, plugins: false, spellcheck: false, backgroundThrottling: false };
     const window = new this.electron.BrowserWindow({ show: false, width: 320, height: 240, webPreferences });
-    const entry = { id, sessionId, bundle, session: isolated, network, window, webPreferences, controller: new AbortController(), retired: false, context: null, calls: 0 };
+    const entry = { id, sessionId, bundle, session: isolated, network, window, webPreferences, controller: new AbortController(), retired: false, context: null, userGesture: false, calls: 0 };
     entry.ready = new Promise((resolve, reject) => { entry.readyResolve = resolve; entry.readyReject = reject; });
     // Avoid an unhandled rejection if a module fails before its first command.
     entry.ready.catch(() => {}); this.entries.set(id, entry);
@@ -243,12 +243,12 @@ class ModuleHost {
     try { await window.loadURL(`https://aster-module.invalid/host/runtime.html?main=${encodeURIComponent(bundle.manifest.main)}`); await entry.ready; this.current(entry); return entry; }
     catch (error) { if (this.entries.get(id) === entry) this.stop(id); throw error; } finally { clearTimeout(timer); }
   }
-  async invoke(id, command, input = {}, context = null) {
+  async invoke(id, command, input = {}, context = null, { userGesture = false } = {}) {
     const entry = await this.start(id); M.bounded(input); M.bounded(context);
     this.current(entry);
     if (!entry.bundle.manifest.commands.some(item => item.id === command) || entry.context) throw new Error(tr('Дождитесь завершения операции модуля'));
     const safeContext = entry.bundle.manifest.permissions.includes('meeting.draft') && context?.editorId ? M.bounded({ editorId: String(context.editorId).slice(0, 100), draft: context.draft || null }) : {};
-    entry.context = safeContext; const key = crypto.randomUUID();
+    entry.context = safeContext; entry.userGesture = userGesture === true; const key = crypto.randomUUID();
     try {
       return await new Promise((resolve, reject) => {
         const timer = setTimeout(() => { reject(new Error(tr('Модуль не ответил вовремя'))); this.stop(id); }, 30000);
@@ -256,13 +256,13 @@ class ModuleHost {
         this.pending.set(key, { entry, resolve: finish(resolve), reject: finish(reject) });
         entry.window.webContents.send('aster-module-command', { id: key, command, input, context: safeContext });
       });
-    } finally { entry.context = null; }
+    } finally { entry.context = null; entry.userGesture = false; }
   }
   async receive(event, method, input) {
     const { entry, role } = this.sender(event); M.bounded(input);
     if (!entry.rateAt || Date.now() - entry.rateAt >= 1000) { entry.rateAt = Date.now(); entry.rateCalls = 0; }
     if (++entry.rateCalls > 40) throw Object.assign(new Error('Module rate limit exceeded'), { code: 'rate-limit' });
-    if (++entry.calls > 32) { entry.calls--; throw new Error('Too many module requests'); }
+    if (++entry.calls > 32) { entry.calls--; throw Object.assign(new Error('Too many module requests'), { code: 'rate-limit' }); }
     try {
       if (method === 'ready' && role === 'runtime') { entry.readyResolve(); return true; }
       if (method === 'command' && role !== 'runtime') return this.invoke(entry.id, input.command, input.input, this.senders.get(event.sender).context);
@@ -271,7 +271,7 @@ class ModuleHost {
       if (!permission || !definition.permissions.includes(permission)) throw Object.assign(new Error(tr('Недостаточно разрешений модуля')), { code: 'permission-denied' });
       definition = this.definition(entry);
       if (method === 'network.requestOrigin') {
-        if (!entry.context || typeof input.origin !== 'string') throw new Error('User action required');
+        if (!entry.userGesture || typeof input.origin !== 'string') throw new Error('User action required');
         if (definition.networkOrigins.includes(input.origin)) return { granted: true, origin: input.origin };
         if (!M.optionalOriginMatches(entry.bundle.manifest, input.origin) || entry.originGrantPending) throw new Error(tr('Адрес сервиса не разрешён модулем'));
         if ((this.records().find(item => item.id === entry.id)?.originGrants || []).length >= 8) throw new Error(tr('Достигнут лимит дополнительных серверов модуля'));
@@ -287,7 +287,7 @@ class ModuleHost {
       if (method === 'auth.status') return require('./module-auth.cjs').authenticationStatus(this, entry);
       if (method === 'auth.signIn') return await require('./module-auth.cjs').signIn(this, entry, input);
       if (method === 'auth.signOut') {
-        if (!entry.context) throw new Error('User action required');
+        if (!entry.userGesture) throw new Error('User action required');
         require('./module-auth.cjs').closeAuthentication(entry);
         await this.update(records => { this.current(entry); const record = records.find(record => record.id === entry.id); if (record) delete record.auth; }); return true;
       }

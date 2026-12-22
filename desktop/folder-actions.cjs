@@ -55,7 +55,7 @@ async function run(client, data) {
       }
     }
     return true;
-  } catch (error) { throw new Error(`${error.message}${tr("\nОперация не повторялась. Обновите список папок перед новой попыткой.")}`); }
+  } catch (error) { throw require('./send-outcome.cjs').writeError(error, `${error.message}${tr("\nОперация не повторялась. Обновите список папок перед новой попыткой.")}`); }
   finally { client.mailCache.clear({ preserveImages: true }); }
 }
 module.exports = { run };

@@ -6,7 +6,7 @@ function setup() {
   const calls = [];
   const net = { request(options) {
     const req = new EventEmitter();
-    Object.assign(req, { setHeader() {}, write() {}, end() {}, abort() { req.aborted = true; }, followRedirect() { req.followed = true; } });
+    Object.assign(req, { headers: {}, setHeader(key, value) { req.headers[key] = value; }, write() {}, end() {}, abort() { req.aborted = true; }, followRedirect() { req.followed = true; } });
     calls.push({ options, req }); return req;
   } };
   const credentials = { server: 'https://mail.example.com', username: 'alice', password: 'fictional' }, session = { account: 'alice' }, controller = new AbortController();
@@ -97,4 +97,17 @@ test('Electron request close before response does not reject login or discard th
   const response = Object.assign(new EventEmitter(), { statusCode: 200, headers: { 'content-length': '2' } });
   request.emit('response', response); response.emit('data', Buffer.from('OK')); response.emit('end');
   assert.equal((await pending).text, 'OK'); assert.equal(calls.length, 1);
+});
+
+test('transport identifies Aster Mail with its running application version', async () => {
+  const { calls, controller, transport } = setup();
+  const pending = transport('https://mail.example.com/owa/');
+  assert.match(calls[0].req.headers['User-Agent'], new RegExp(`AsterMail/${require('../package.json').version.replace(/\./g, '\\.')}$`));
+  const versionedController = new AbortController();
+  const versioned = createTransport({ request(options) { const req = new EventEmitter(); Object.assign(req, { headers: {}, setHeader(key, value) { req.headers[key] = value; }, write() {}, end() {}, abort() {}, followRedirect() {} }); calls.push({ options, req }); return req; } }, { server: 'https://mail.example.com', username: 'alice', password: 'fictional' }, { account: 'alice' }, versionedController.signal, '9.8.7');
+  const request = versioned('https://mail.example.com/owa/');
+  assert.match(calls[1].req.headers['User-Agent'], /AsterMail\/9\.8\.7$/);
+  versionedController.abort(); controller.abort();
+  await assert.rejects(request, /неизвестен/);
+  await assert.rejects(pending, /неизвестен/);
 });

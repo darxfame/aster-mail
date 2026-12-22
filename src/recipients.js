@@ -13,7 +13,8 @@
     const q = query.trim().toLowerCase(), seen = new Set(excluded.map(email => email.toLowerCase()));
     return people.filter(person => {
       const email = person.email?.trim().toLowerCase();
-      if (!email || !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(email) || seen.has(email) || !`${person.name || ''} ${email}`.toLowerCase().includes(q)) return false;
+      const tags = Array.isArray(person.tags) ? person.tags.join(' ') : '';
+      if (!email || !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(email) || seen.has(email) || !`${person.name || ''} ${email} ${tags}`.toLowerCase().includes(q)) return false;
       seen.add(email); return true;
     }).slice(0, 8);
   }
@@ -213,6 +214,7 @@
         });
       }
       input.addEventListener('input', () => { if (editedAddress && !addresses(input.value).includes(editedAddress)) closeEdit(); render(); }); render();
+      if (toggle && addresses(input.value).length) showField(true);
       for (const target of toggle ? [field, toggle] : [field]) {
         const beforeAddress = event => mail ? event.target.closest('.compose-recipient-card')?.querySelector('.participant-card')?.dataset.email : null;
         const accepts = (drag, before) => drag && !input.disabled && !drag.input.disabled && drag.input.value === drag.value && (drag.input !== input || before && before !== drag.email);
@@ -311,7 +313,7 @@
       input.removeAttribute('aria-activedescendant');
     }
     context.options = people;
-    context.box.innerHTML = people.map((person, i) => `<div class="recipient-option" role="option" id="${context.box.id}-${i}" data-index="${i}" aria-selected="${i === context.active}">${avatar(person.name || person.email, 0, person.email)}<div><strong>${esc(person.name || person.email)}</strong><small>${esc(person.email)}${person.source === 'directory' ? tr(' · Справочник Exchange') : ''}</small></div></div>`).join('') + (message ? `<div class="recipient-note" role="status">${esc(message)}</div>` : '');
+    context.box.innerHTML = people.map((person, i) => `<div class="recipient-option" role="option" id="${context.box.id}-${i}" data-index="${i}" aria-selected="${i === context.active}">${avatar(person.name || person.email, 0, person.email)}<div><strong>${esc(person.name || person.email)}</strong><small>${esc(person.email)}${person.source === 'directory' ? tr(' · Справочник Exchange') : ''}${Array.isArray(person.tags) && person.tags.length ? esc(` · ${person.tags.join(' · ')}`) : ''}</small></div></div>`).join('') + (message ? `<div class="recipient-note" role="status">${esc(message)}</div>` : '');
     context.box.hidden = !people.length && !message; input.setAttribute('aria-expanded', String(!context.box.hidden));
   }
   function search(input) {

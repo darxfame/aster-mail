@@ -8,12 +8,17 @@ Defines how Aster Mail connects to Exchange over HTTPS OWA/EWS, authenticates on
 
 ### Requirement: HTTPS-only server addresses and same-origin traffic
 
-The client SHALL accept only HTTPS OWA server addresses (normalized to the origin, without embedded credentials, query, fragment or a path other than `/owa/`) and SHALL reject any request to an origin other than the connected server.
+The client SHALL accept only HTTPS OWA server addresses (normalized to the origin, without embedded credentials, query, fragment or a path other than `/owa/`), SHALL reject any request to an origin other than the connected server, and SHALL NOT expose or accept an option that permits plain HTTP.
 
 #### Scenario: Invalid server address is rejected
 
 - **WHEN** the user enters an `http://` address, address with credentials, query or fragment, or a path other than `/owa/`
 - **THEN** the client rejects the address with a validation error and performs no connection attempt
+
+#### Scenario: Plain HTTP cannot be requested through an option
+
+- **WHEN** renderer validation or the OWA client receives a server address that was previously accompanied by an `allowHttp` option or field
+- **THEN** the option is ignored or absent and the address still must be `https://`
 
 #### Scenario: Login form pointing to another origin
 
@@ -41,7 +46,7 @@ The client SHALL authenticate through the OWA form login on the same origin (pre
 
 ### Requirement: Read retry on expired session, never for mutations
 
-Expired OWA sessions (HTTP 401, 440 or 449) SHALL trigger re-authentication and one retry for read operations only. Mutations such as `CreateItem`, `UpdateItem`, `MoveItem`, `DeleteItem`, `SendItem`, `CreateAttachment`, calendar writes and rule writes SHALL NOT be retried or replayed.
+Expired OWA sessions (HTTP 401, 440 or 449) SHALL trigger re-authentication and one retry for read operations only. Mutations such as `CreateItem`, `UpdateItem`, `MoveItem`, `DeleteItem`, `SendItem`, `CreateAttachment`, calendar writes and rule writes SHALL NOT be retried or replayed, and SHALL NOT follow HTTP redirects; a redirect status on a mutation SHALL be reported as a failed write.
 
 #### Scenario: Expired session retries a read once
 
@@ -53,6 +58,11 @@ Expired OWA sessions (HTTP 401, 440 or 449) SHALL trigger re-authentication and 
 - **WHEN** a message change, move or send receives HTTP 440 or loses its response after transmission
 - **THEN** the client returns an error stating the result may be unknown and that the operation was not repeated
 
+#### Scenario: EWS mutation does not follow redirects
+
+- **WHEN** an EWS compatibility-mode write (`CreateItem`, `CreateAttachment`, `SendItem`, `UpdateItem`, `MoveItem`, `DeleteItem`, `UpdateInboxRules`, `MarkAllItemsAsRead`, `CreateFolder`, `UpdateFolder`, `MoveFolder`, `EmptyFolder`, `RespondToCalendarEvent` or `SetUserOofSettings`) receives an HTTP 3xx redirect status
+- **THEN** the transport does not follow it and the client reports the write as failed with the redirect status and without a replay
+
 #### Scenario: HTML login page instead of JSON is not an empty result
 
 - **WHEN** an OWA service request returns an HTML page instead of JSON
@@ -60,12 +70,17 @@ Expired OWA sessions (HTTP 401, 440 or 449) SHALL trigger re-authentication and 
 
 ### Requirement: Connection health and recovery through the existing poll
 
-The client SHALL report account-scoped connection health as `connected`, `reconnecting` or `auth-required` in the compact header indicator, SHALL retry transient failures only through the existing 15-second OWA poll, and SHALL NOT replay mutations or replace open composers for transient connection loss.
+The client SHALL report account-scoped connection health as `connected`, `reconnecting` or `auth-required` in the compact header indicator, SHALL retry transient failures only through the existing 15-second OWA poll, and SHALL NOT replay mutations or replace open composers for transient connection loss. A wrapped write failure SHALL preserve the underlying transport `connectionError`, `code` and HTTP `status` so connection health is reported from the real cause.
 
 #### Scenario: Transient network failure shows reconnecting
 
 - **WHEN** an OWA request fails with a timeout, an interrupted connection or a temporary gateway status (500, 502, 503, 504)
 - **THEN** the header shows the reconnecting state, the reader and open composer remain mounted, and the next poll confirms recovery
+
+#### Scenario: Wrapped write failure keeps connection metadata
+
+- **WHEN** a send, draft, folder or calendar write fails because the connection dropped or the server returned a status
+- **THEN** the reported error still carries `connectionError`, `code` (when present) and `status` (when present), and the account-scoped connection indicator reflects the network failure
 
 #### Scenario: Gateway failure after login is not credential rejection
 
@@ -79,17 +94,27 @@ The client SHALL report account-scoped connection health as `connected`, `reconn
 
 ### Requirement: Account session identity and retirement
 
-Each connected account SHALL have a unique session id. Renderer requests, detached compose windows, module runtimes and MCP calls SHALL carry and validate that session, and logout or account switch SHALL abort pending requests, retire runtimes and discard stale responses.
+Each connected account SHALL have a unique session id. Renderer requests, detached compose windows, module runtimes, MCP calls and system alerts SHALL carry and validate that session, and logout or account switch SHALL abort pending requests, wait for active server writes, reject new server writes while disconnecting, retire runtimes and discard stale responses.
 
 #### Scenario: Late response after account switch is discarded
 
 - **WHEN** a renderer request sent for the previous account resolves after another account has connected
 - **THEN** the response is rejected with a session-ended error and is not shown
 
+#### Scenario: Logout waits for active server writes
+
+- **WHEN** the user disconnects while a send, draft, folder, rule, contact or calendar write is still in flight
+- **THEN** the disconnect is refused with a message asking to wait for the operation to finish, and the account remains connected
+
+#### Scenario: New writes are rejected while disconnecting
+
+- **WHEN** a server write arrives after disconnect has started and before retirement finishes
+- **THEN** the write is rejected without contacting Exchange and the disconnect continues
+
 #### Scenario: Logout retires the account
 
-- **WHEN** the user disconnects the account
-- **THEN** pending requests are aborted, account caches and renderer corporate data are cleared, module runtimes and MCP access retire, and open dirty editors require confirmation first
+- **WHEN** the user disconnects the account with no active server writes
+- **THEN** pending requests are aborted, account caches and renderer corporate data are cleared, module runtimes and MCP access retire, open dirty editors require confirmation first, and a connection attempt during disconnecting is refused
 
 #### Scenario: Superseded login cannot replace the current account
 

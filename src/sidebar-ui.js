@@ -5,7 +5,8 @@ function renderFolderTree() {
   const render = (nodes, depth = 0) => nodes.map(node => {
     const open = !collapsedFolderBranches.has(node.key);
     const unread = state.demo ? window.asterDemo.messages.filter(message => message.folder === node.key && !message.read).length : node.unread;
-    return `<div class="folder-branch" style="--folder-depth:${Math.min(depth, 8)}"><div class="folder-row">${node.children.length ? `<button class="folder-disclosure" data-action="folder-branch" data-id="${esc(node.key)}" aria-label="${open ? tr('Свернуть') : tr('Развернуть')} ${tr("подпапки:")} ${esc(node.name)}" aria-expanded="${open}">${icon('chevron')}</button>` : '<span class="folder-disclosure-placeholder"></span>'}<button class="folder ${state.view === 'mail' && state.folder === node.key ? 'active' : ''}" data-action="folder" data-folder="${esc(node.key)}" title="${esc(node.name)}" aria-label="${esc(node.name)}">${icon(node.symbol)}<span class="folder-label">${esc(node.name)}</span>${unread ? `<span class="count">${unread}</span>` : ''}</button></div>${node.children.length && open ? `<div class="folder-children">${render(node.children, depth + 1)}</div>` : ''}</div>`;
+    const unreadCount = Math.max(0, Math.floor(Number(unread) || 0));
+    return `<div class="folder-branch" style="--folder-depth:${Math.min(depth, 8)}"><div class="folder-row">${node.children.length ? `<button class="folder-disclosure" data-action="folder-branch" data-id="${esc(node.key)}" aria-label="${open ? tr('Свернуть') : tr('Развернуть')} ${tr("подпапки:")} ${esc(node.name)}" aria-expanded="${open}">${icon('chevron')}</button>` : '<span class="folder-disclosure-placeholder"></span>'}<button class="folder ${state.view === 'mail' && state.folder === node.key ? 'active' : ''}" data-action="folder" data-folder="${esc(node.key)}" title="${esc(node.name)}" aria-label="${esc(node.name)}">${icon(node.symbol)}<span class="folder-label">${esc(node.name)}</span>${unreadCount ? `<span class="count">${unreadCount}</span>` : ''}</button></div>${node.children.length && open ? `<div class="folder-children">${render(node.children, depth + 1)}</div>` : ''}</div>`;
   }).join('');
   return render(roots);
 }
@@ -23,7 +24,7 @@ function miniMonthHTML() {
 async function handleSidebarAction(button) {
   const { action } = button.dataset;
   if (action === 'folder-branch') { const key = button.dataset.id; if (collapsedFolderBranches.has(key)) collapsedFolderBranches.delete(key); else collapsedFolderBranches.add(key); return renderSidebar(); }
-  if (action === 'mini-expand') { sidebarCollapsed = false; localStorage.setItem('aster-sidebar-collapsed', 'false'); return renderSidebar(); }
+  if (action === 'mini-expand') { sidebarCollapsed = false; compactSidebarExpanded = window.innerWidth <= 900; localPreferences.setItem('aster-sidebar-collapsed', 'false'); return renderSidebar(); }
   if (action === 'mini-prev' || action === 'mini-next') { miniMonthCursor = T.add(miniMonthCursor, { months: action === 'mini-next' ? 1 : -1 }, timeZone); return renderSidebar(); }
   if (action === 'mini-day') { state.week = calendarDate(button.dataset.date); return loadView(); }
 }

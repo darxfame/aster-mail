@@ -15,6 +15,24 @@ test('session cache deduplicates reads, isolates returned objects, expires and p
   now = 30001; await cache.get('message', load); assert.equal(calls, 3);
   cache.clear(); assert.equal(cache.bytes, 0); assert.equal(cache.entries.size, 0);
 });
+test('forced refresh bypasses an in-flight read and an older read cannot overwrite fresher cached data', async () => {
+  const cache = new MailCache();
+  let finishOld, finishFresh, oldCalls = 0, freshCalls = 0;
+  const old = cache.get('message', () => new Promise(resolve => { oldCalls++; finishOld = resolve; }));
+  await Promise.resolve();
+  const fresh = cache.get('message', async () => { freshCalls++; return { body: 'fresh' }; }, { refresh: true });
+  assert.deepEqual(await fresh, { body: 'fresh' }); assert.equal(freshCalls, 1);
+  finishOld({ body: 'stale' }); assert.deepEqual(await old, { body: 'stale' });
+  assert.equal(oldCalls, 1); assert.equal(cache.pending.size, 0);
+  assert.deepEqual(await cache.get('message', async () => assert.fail('fresh cached value must win')), { body: 'fresh' });
+});
+test('a refresh started before cache invalidation does not repopulate the cache', async () => {
+  const cache = new MailCache();
+  let finish;
+  const pending = cache.get('message', () => new Promise(resolve => { finish = resolve; }), { refresh: true });
+  await Promise.resolve(); cache.clear(); finish({ body: 'private history' }); await pending;
+  assert.equal(cache.entries.size, 0); assert.equal(cache.pending.size, 0);
+});
 test('memory and entry limits evict old mail, failures never cache, stale reads cannot repopulate after logout', async () => {
   const cache = new MailCache({ maxBytes: 100, maxEntries: 2 });
   for (const key of ['a','b','c']) await cache.get(key, async () => ({ body: 'x'.repeat(20) }));

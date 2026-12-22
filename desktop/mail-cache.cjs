@@ -15,13 +15,13 @@ class MailCache {
       this.entries.delete(key); this.entries.set(key, cached);
       return structuredClone(cached.value);
     }
-    if (this.pending.has(key)) return structuredClone(await this.pending.get(key));
+    if (!refresh && this.pending.has(key)) return structuredClone(await this.pending.get(key));
     const generation = this.generation;
     const task = Promise.resolve().then(load);
     this.pending.set(key, task);
     try {
       const value = await task, size = Buffer.byteLength(JSON.stringify(value)) + Buffer.byteLength(key);
-      if (generation === this.generation) {
+      if (generation === this.generation && this.pending.get(key) === task) {
         if (this.entries.has(key)) { this.bytes -= this.entries.get(key).size; this.entries.delete(key); }
         if (size <= this.maxBytes) {
           for (const [id, entry] of this.entries) if (entry.until <= this.now()) { this.bytes -= entry.size; this.entries.delete(id); }

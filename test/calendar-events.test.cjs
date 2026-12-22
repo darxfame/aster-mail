@@ -327,3 +327,32 @@ test('event attachment previews return a decoded byte budget alongside validated
   const result = await client.eventImage({ ref: { id: 'event' }, id: 'image' });
   assert.equal(result.decodedBytes, 4); assert.equal(result.dataURL, `data:image/png;base64,${pixel}`);
 });
+
+test('missing or empty reminder fields do not turn into a zero-minute reminder', () => {
+  const base = { ItemId: { Id: 'e', ChangeKey: 'k' }, Subject: 'Fictional', Start: '2026-10-29T08:00:00Z', End: '2026-10-29T09:00:00Z' };
+  assert.equal(C.normalize({ ...base, ReminderMinutesBeforeStart: '' }).reminder, 15);
+  assert.equal(C.normalize({ ...base, ReminderMinutesBeforeStart: '' }).hasReminderSettings, false);
+  assert.equal(C.normalize(base).reminder, 15);
+  assert.equal(C.normalize(base).hasReminderSettings, false);
+  assert.equal(C.normalize({ ...base, ReminderMinutesBeforeStart: '0' }).reminder, 0);
+  assert.equal(C.normalize({ ...base, ReminderIsSet: true, ReminderMinutesBeforeStart: 30 }).reminder, 30);
+  assert.equal(C.normalize({ ...base, ReminderIsSet: false, ReminderMinutesBeforeStart: 30 }).reminderSet, false);
+  const withEmpty = C.normalize({ ...base, ReminderMinutesBeforeStart: ' ' });
+  assert.equal(withEmpty.reminder, 15); assert.equal(withEmpty.hasReminderSettings, false);
+});
+test('meeting card shows configured common Aster reminder intervals and per-meeting overrides', () => {
+  const fs = require('node:fs'), vm = require('node:vm');
+  const source = fs.readFileSync(require.resolve('../src/meeting-ui.js'), 'utf8');
+  const context = vm.createContext({ tr: value => value, notificationPreferences: { minutes: 15, meetingMinutes: [60, 15, 0], meetingReminders: [] } });
+  vm.runInContext(source.slice(source.indexOf('function reminderLabel('), source.indexOf('function localMeetingReminders(')), context);
+  const detail = { id: 'm', start: '2026-10-29T08:00:00Z', reminder: 0, reminderSet: true };
+  assert.equal(context.meetingReminderSummary(detail), 'За час, За 15 мин, В момент начала');
+  context.notificationPreferences.meetingReminders = [{ id: 'm', start: detail.start, minutes: [30, 5] }];
+  assert.equal(context.meetingReminderSummary(detail), 'За 30 мин, За 5 мин');
+  context.notificationPreferences.meetingReminders = [{ id: 'm', start: detail.start, minutes: [] }];
+  assert.equal(context.meetingReminderSummary(detail), 'выключено');
+  context.notificationPreferences.meetingReminders = [];
+  context.notificationPreferences.meetingMinutes = null;
+  assert.equal(context.meetingReminderSummary(detail), '0 мин');
+  assert.equal(context.meetingReminderSummary({ ...detail, reminderSet: false }), 'выключено');
+});

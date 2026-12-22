@@ -20,6 +20,16 @@ MCP SHALL be disabled by default, SHALL be enabled explicitly in settings, SHALL
 - **WHEN** the agent calls `get_account` with no Exchange connection
 - **THEN** the tool reports `connected: false` and other account tools fail until login
 
+#### Scenario: Source-launch flag is ignored in a packaged build
+
+- **WHEN** a packaged build starts with `--mcp` on the command line and MCP was not enabled in settings
+- **THEN** no MCP server is started and the stored enablement preference stays unchanged
+
+#### Scenario: Manual enablement persists across launches
+
+- **WHEN** the user enables MCP in settings and restarts the app without the flag
+- **THEN** MCP starts again from the saved preference
+
 ### Requirement: Access classes and deny/confirm/allow modes
 
 Tools SHALL be grouped into access classes (connection, mail read, mail write, send, calendar read, calendar write, rules, client) each with modes `deny`, `confirm` or `allow`; the defaults SHALL allow connection, mail read and calendar read and deny other classes. A call requiring several classes SHALL satisfy all of its required permissions.
@@ -94,3 +104,31 @@ Agents SHALL provide attachment bytes either by asking the user to select files 
 
 - **WHEN** `attachment_action` requests opening a file in the system application
 - **THEN** the app asks for confirmation and uses the bounded temporary-copy path with active types blocked
+
+### Requirement: Developer source-launch flag does not bypass opt-in
+
+The `--mcp` command-line flag SHALL enable MCP only when the app is unpacked (source launch), SHALL have no effect in a packaged build, and SHALL NOT persist the manual enablement preference.
+
+#### Scenario: Packaged build ignores the flag
+
+- **WHEN** a packaged build starts with `--mcp` and MCP was not enabled in settings
+- **THEN** no MCP server is started and the stored preference stays disabled
+
+#### Scenario: Unpacked launch does not persist
+
+- **WHEN** the app is started from source with `--mcp` and the user has not enabled MCP in settings
+- **THEN** the server runs for that launch only and the stored preference remains disabled
+
+### Requirement: Local profile tools return bounded personal data
+
+MCP tools that read or write the local signature, colleagues and reminders SHALL validate their inputs with bounded schemas and SHALL treat colleague tags as optional bounded strings (at most 12 tags of at most 80 characters each), rejecting unknown fields, control characters and over-limit lists before touching the account profile.
+
+#### Scenario: Colleague tags round-trip through the local profile
+
+- **WHEN** an agent calls `set_colleagues` with people carrying optional tags and then `get_colleagues`
+- **THEN** the tags are returned with each colleague and the profile is saved through the guarded account-local path
+
+#### Scenario: Invalid tags are rejected
+
+- **WHEN** a colleague update supplies 13 tags, an unknown field or a tag containing a control character
+- **THEN** the call is rejected with a validation error and the stored colleague list is unchanged
