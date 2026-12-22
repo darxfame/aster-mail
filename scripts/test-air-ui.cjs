@@ -212,9 +212,13 @@ app.whenReady().then(async () => {
     assert.equal(await js('getComputedStyle(document.querySelector("#modal")).backgroundColor.includes(" / ")'), false, 'dark settings stay opaque');
     await screenshot('settings-opaque-dark');
     await js('document.querySelector("#modal").close();state.theme="light";applyTheme();compose("new")');
+    assert.equal(await js('getComputedStyle(document.querySelector("#modal"), "::backdrop").backdropFilter'), 'none', 'compose repaints opaquely without a blurred scrolling backdrop');
+    assert.equal(await js('getComputedStyle(document.querySelector("#modal")).backgroundColor.includes(" / ")'), false, 'compose keeps an opaque surface while its fields scroll');
+    assert.equal(await js('getComputedStyle(document.querySelector("#modal .modal-header")).backgroundImage'), 'none', 'the compose header stays a flat opaque surface');
+    await js('setModalDirty(false);document.querySelector("#modal").close();modal("Fixture", "", "<p>Fictional</p>")');
     assert.equal(await js('getComputedStyle(document.querySelector("#modal"), "::backdrop").backdropFilter.includes("12px")'), true, 'other dialogs keep the glass backdrop');
-    assert.equal(await js('getComputedStyle(document.querySelector("#modal")).backgroundColor.includes(" / 0.9")'), true);
-    await js('setModalDirty(false);document.querySelector("#modal").close();settingsModal()');
+    assert.equal(await js('getComputedStyle(document.querySelector("#modal")).backgroundColor.includes(" / ")'), true);
+    await js('document.querySelector("#modal").close();settingsModal()');
     await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     assert.equal(await js(`(()=>{const holder=document.createElement('div');holder.innerHTML=window.asterLoading.markup('reader','Loading');document.body.append(holder);const animation=getComputedStyle(holder.querySelector('.skeleton-bar'),'::after').animationName;holder.remove();return animation})()`), 'none');
     await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });

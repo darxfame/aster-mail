@@ -44,14 +44,15 @@ test('interface scale validates bounds and uses native zoom without changing mes
   assert.equal(calls.length, 1);
 });
 
-test('short reader windows collapse attachments without overriding a user expansion on every resize', () => {
-  const details = { dataset: {}, open: true };
-  const context = vm.createContext({ window: { innerHeight: 450 }, document: { querySelectorAll: () => [details], querySelector: () => null } });
-  vm.runInContext(source.slice(source.indexOf('function applyReaderDensity('), source.indexOf('function renderSignaturePreview(')), context);
-  context.applyReaderDensity(); assert.equal(details.open, false);
-  details.open = true; context.applyReaderDensity(); assert.equal(details.open, true);
-  context.window.innerHeight = 800; context.applyReaderDensity(); assert.equal(details.open, true);
-  context.window.innerHeight = 450; context.applyReaderDensity(); assert.equal(details.open, false);
+test('attachments render as a default-collapsed disclosure with a count and never open by themselves', () => {
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const context = vm.createContext({ tr: value => value, esc, bytes: value => `${value} B` });
+  vm.runInContext(source.slice(source.indexOf('function mailAttachments('), source.indexOf('let closeMailAttachmentPreview')), context);
+  const html = context.mailAttachments({ attachments: [{ id: '1', name: 'notes.txt', size: 12 }, { id: '2', name: 'image.png', size: 100 }] });
+  assert.match(html, /^<section class="mail-attachments-top" aria-label="Вложения письма"><details class="mail-attachments-disclosure"><summary><span>Вложения · 2<\/span><\/summary><div class="mail-attachment-list">/);
+  assert.equal(/<details[^>]*\bopen\b/.test(html), false);
+  assert.equal((html.match(/<article class="mail-attachment">/g) || []).length, 2);
+  assert.equal(context.mailAttachments({ attachments: [] }), '');
 });
 
 test('reader actions collapse by available width or height and preserve a manually opened menu', () => {

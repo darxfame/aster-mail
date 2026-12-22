@@ -566,6 +566,14 @@ body.dark .planner-verdict.free, body.dark .planner-people .availability.free { 
 body:not(.compose-window) dialog#modal.settings-dialog { background: var(--surface); border-color: var(--line); }
 body:not(.compose-window) dialog#modal.settings-dialog::backdrop { backdrop-filter: none; }
 body:not(.compose-window) dialog#modal.settings-dialog .modal-header { background: var(--surface2); }
+/* The compose dialog stays opaque too: its fields and signature preview scroll inside it and a
+   translucent dialog over a blurred backdrop flickers when Chromium recomposites those frames. */
+body:not(.compose-window) dialog#modal.compose-dialog,
+body.compose-window dialog#modal { background: var(--surface); border-color: var(--line); }
+body:not(.compose-window) dialog#modal.compose-dialog::backdrop,
+body.compose-window dialog#modal::backdrop { backdrop-filter: none; }
+body:not(.compose-window) dialog#modal.compose-dialog .modal-header,
+body.compose-window dialog#modal .modal-header { background: var(--surface2); }
 @supports (backdrop-filter: blur(12px)) {
   @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
     body { --overlay-opacity: 90%; }

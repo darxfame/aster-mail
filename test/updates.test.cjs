@@ -164,7 +164,7 @@ test('invalid size, corrupt data and non-network failures discard partial data; 
   for (const response of [() => new Response(Buffer.alloc(payload.length)), () => new Response(Buffer.alloc(payload.length + 1)), () => new Response(payload, { headers: { 'content-length': '999' } }), () => { throw new Error('offline'); }]) {
     const { updater, directory, opened } = await fixture(t, async url => url === apiURL ? new Response(JSON.stringify(release())) : response());
     await updater.check(); await updater.download();
-    assert.equal(updater.state.status, 'available'); assert.ok(updater.state.error); assert.deepEqual(await fs.readdir(directory), []); assert.equal(opened.length, 0);
+    assert.equal(updater.state.status, 'available'); assert.ok(updater.state.error); assert.deepEqual(await fs.readdir(directory), ['release-notes.json']); assert.equal(opened.length, 0);
     updater.fetch = async () => new Response(payload); await updater.download(); assert.equal(updater.state.status, 'ready');
   }
 });
@@ -249,7 +249,7 @@ test('invalid Content-Range is fatal and is not retried', async t => {
     assert.equal(updater.state.status, 'available');
     assert.match(updater.state.error, /диапазон/);
     assert.equal(attempts, 2);
-    assert.deepEqual(await fs.readdir(directory), []);
+    assert.deepEqual(await fs.readdir(directory), ['release-notes.json']);
   }
 });
 test('exhausted retries retain bytes for explicit resume and check preserves paused state', async t => {
@@ -286,7 +286,7 @@ test('header timeout and cancelling during retry release busy state without open
   assert.ok(updater.state.retryAt);
   await updater.cancelDownload(); await running;
   assert.equal(updater.state.status, 'available'); assert.equal(updater.busy, false);
-  assert.deepEqual(await fs.readdir(directory), []); assert.deepEqual(opened, []);
+  assert.deepEqual(await fs.readdir(directory), ['release-notes.json']); assert.deepEqual(opened, []);
 });
 test('416 only completes an already full partial file after SHA-256 verification', async t => {
   for (const corrupt of [false, true]) {
@@ -310,7 +310,7 @@ test('paused download can be discarded and symlink replacement cannot be resumed
   const { updater, directory } = await fixture(t, async url => url === apiURL ? new Response(JSON.stringify(release())) : interruptedResponse(payload.subarray(0, 8)), { retryDelays: [] });
   await updater.check(); await updater.download();
   await updater.cancelDownload();
-  assert.equal(updater.state.status, 'available'); assert.deepEqual(await fs.readdir(directory), []);
+  assert.equal(updater.state.status, 'available'); assert.deepEqual(await fs.readdir(directory), ['release-notes.json']);
   await updater.download();
   const partial = path.join(directory, `${updater.state.available.name}.part`), other = path.join(directory, 'untouched');
   await fs.writeFile(other, 'private data'); await fs.rm(partial);
@@ -424,4 +424,61 @@ test('Retry-After supports HTTP dates and a headerless 429 uses a bounded fallba
       assert.equal(error.retryable, false); assert.ok(error.checkRetryAt >= until); return true;
     });
   }
+});
+
+test('latest release notes are persisted with owner-only permissions and restored after updating', async t => {
+  const body = `## Changes\n- Added **markdown**\n- ${'x'.repeat(14000)}`;
+  const current = { ...release('0.1.8'), body };
+  const { updater, directory } = await fixture(t, async () => new Response(JSON.stringify(current)));
+  const result = await updater.check();
+  assert.equal(result.status, 'current');
+  assert.equal(result.available, null);
+  assert.equal(result.latestRelease.version, '0.1.8');
+  assert.equal(result.latestRelease.notes.length, 12000);
+  const file = path.join(directory, 'release-notes.json');
+  const stored = JSON.parse(await fs.readFile(file, 'utf8'));
+  assert.equal(stored.version, '0.1.8');
+  assert.equal(stored.notes, body.slice(0, 12000));
+  if (process.platform !== 'win32') assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
+  const restored = new Updates({ directory, installed: '0.1.8' });
+  await restored.initialize();
+  assert.equal(restored.state.latestRelease.version, '0.1.8');
+  assert.equal(restored.state.latestRelease.notes, body.slice(0, 12000));
+  assert.equal(restored.state.available, null);
+  await restored.checkAutomatically(Date.now());
+  assert.equal(restored.state.available, null);
+});
+
+test('latest release notes are recorded for newer releases too and malformed stored files are ignored', async t => {
+  const { updater, directory } = await fixture(t);
+  const result = await updater.check();
+  assert.equal(result.available.version, '0.1.9');
+  assert.equal(result.latestRelease.version, '0.1.9');
+  assert.equal(result.latestRelease.notes, 'Release notes');
+  for (const bad of ['{', '[]', '{"version":"not-a-version","notes":"x"}', '{"version":"0.1.9","notes":5}', JSON.stringify({ version: '0.1.9', notes: 'x'.repeat(12001) }), JSON.stringify({ version: '0.1.9-beta.1', notes: 'x' })]) {
+    await fs.writeFile(path.join(directory, 'release-notes.json'), bad);
+    const restored = new Updates({ directory, installed: '0.1.9' });
+    await restored.initialize();
+    assert.equal(restored.state.latestRelease, null);
+  }
+  await fs.rm(path.join(directory, 'release-notes.json'));
+  const missing = new Updates({ directory, installed: '0.1.9' });
+  await missing.initialize();
+  assert.equal(missing.state.latestRelease, null);
+});
+
+test('a failed notes write never fails an update check and draft or prerelease bodies are not stored', async t => {
+  const { updater, directory } = await fixture(t);
+  await fs.rm(path.join(directory, 'release-notes.json'), { force: true });
+  await fs.rm(directory, { recursive: true, force: true });
+  await fs.writeFile(directory, 'not a directory');
+  t.after(() => fs.rm(directory, { force: true }));
+  const result = await updater.check();
+  assert.equal(result.status, 'available');
+  assert.equal(result.error, '');
+  assert.equal(result.latestRelease.version, '0.1.9');
+  const { latestReleaseInfo } = require('../desktop/updates.cjs');
+  assert.equal(latestReleaseInfo({ ...release('0.1.9'), draft: true }), null);
+  assert.equal(latestReleaseInfo({ ...release('0.1.9'), prerelease: true }), null);
+  assert.equal(latestReleaseInfo({ tag_name: 'vbad', body: 'notes' }), null);
 });

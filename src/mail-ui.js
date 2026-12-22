@@ -67,7 +67,7 @@ function mailAttachments(message) {
     return `<article class="mail-attachment"><span class="file-extension extension-${type}">${esc(extension)}</span><button type="button" class="attachment-open" data-action="preview-attachment" data-id="${esc(file.id)}" aria-label="${tr("Открыть вложение:")} ${esc(file.name)}" title="${tr("Предпросмотр вложения:")} ${esc(file.name)}">${esc(file.name)}</button><small>${bytes(file.size || 0)}</small><button type="button" data-action="attachment" data-id="${esc(file.id)}" data-name="${esc(file.name)}" aria-label="${tr("Сохранить как:")} ${esc(file.name)}">${tr("Сохранить как…")}</button></article>`;
   };
   const files = message.attachments;
-  return `<section class="mail-attachments-top" aria-label="${tr("Вложения письма")}">${card(files[0])}${files.length > 1 ? `<details class="attachment-more"><summary><span class="attachment-expand">${tr("Все вложения (")}${files.length})</span><span class="attachment-collapse">${tr("Свернуть вложения")}</span></summary><div class="attachment-rest">${files.slice(1).map(card).join('')}</div></details>` : ''}</section>`;
+  return `<section class="mail-attachments-top" aria-label="${tr("Вложения письма")}"><details class="mail-attachments-disclosure"><summary><span>${tr("Вложения")} · ${files.length}</span></summary><div class="mail-attachment-list">${files.map(card).join('')}</div></details></section>`;
 }
 let closeMailAttachmentPreview = () => {};
 async function previewMailAttachment(button) {
@@ -129,11 +129,6 @@ async function previewMailAttachment(button) {
 }
 function applyReaderDensity() {
   const compact = window.innerHeight <= 650;
-  for (const details of document.querySelectorAll('.mail-attachments-details')) {
-    if (details.dataset.compact === String(compact)) continue;
-    details.dataset.compact = String(compact);
-    details.open = !compact;
-  }
   const toolbar = document.querySelector('#reader .reader-toolbar');
   if (!toolbar) return;
   const actions = toolbar.querySelector('.reader-more-actions'), wasOpen = actions?.open;

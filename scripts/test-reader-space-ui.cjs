@@ -24,14 +24,38 @@ app.whenReady().then(async () => {
     await js("openMessage('long-reader-fixture')");
     await waitFor('Boolean(document.querySelector(".email-frame")?.contentDocument?.body?.textContent.includes("Строка 1199"))');
     assert.equal(await js('document.querySelectorAll(".mail-attachment").length'), 2, 'Each file appears once in the attachment block');
-    assert.equal(await js('document.querySelector(".mail-attachment").getBoundingClientRect().height <= 34'), true, 'Attachment occupies one compact row');
-    assert.equal(await js('document.querySelector(".attachment-more").open'), false);
-    assert.equal(await js('document.querySelector(".attachment-rest article").getBoundingClientRect().height'), 0);
+    assert.equal(await js('document.querySelector(".mail-attachments-disclosure").open'), false, 'Attachments are collapsed by default');
+    assert.equal(await js('document.querySelector(".mail-attachments-disclosure summary").textContent === tr("Вложения") + " · 2"'), true, 'Collapsed attachments show only the count');
+    assert.equal(await js('document.querySelector(".mail-attachment").getBoundingClientRect().height'), 0, 'Collapsed attachments take no space');
     await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(await js('(() => {const f=document.querySelector(".email-frame");return f.clientHeight>=f.contentDocument.body.scrollHeight})()'), true, 'Long mail must not have an inner vertical scrollbar');
     assert.equal(await js('document.querySelectorAll(".recipient-summary-names").length'), 0, 'Collapsed recipients show counts only');
+    const compact = await js(`(() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      const name = box('.sender-detail strong'), mail = box('.sender-detail small');
+      const groups = box('.mail-recipient-groups'), summary = box('.mail-attachments-disclosure summary');
+      return {
+        nameGap: mail.left - name.right,
+        nameLineDelta: Math.abs(name.bottom - mail.bottom),
+        recipientToAttachments: summary.top - groups.bottom,
+        attachmentsToBody: box('#message-body').top - summary.bottom,
+      };
+    })()`);
+    assert.ok(compact.nameGap >= 4 && compact.nameGap <= 12 && compact.nameLineDelta < 5, `Short sender name and address share one line with a small gap: ${JSON.stringify(compact)}`);
+    assert.ok(compact.recipientToAttachments >= 0 && compact.recipientToAttachments <= 8, `Collapsed attachments sit directly below the recipient line: ${JSON.stringify(compact)}`);
+    assert.ok(compact.attachmentsToBody >= 0 && compact.attachmentsToBody <= 12, `Message body still starts below the attachments summary: ${JSON.stringify(compact)}`);
     await js('document.querySelector(".mail-recipients").open=true');
     assert.equal(await js('document.querySelector(".mail-recipients").querySelectorAll(".mail-person").length'), 12);
+    const recipientRows = await js(`[...document.querySelector('.mail-recipient-list').querySelectorAll('.mail-person')].map(person => {
+      const row = person.getBoundingClientRect();
+      const name = person.querySelector('strong').getBoundingClientRect(), mail = person.querySelector('small').getBoundingClientRect();
+      const avatar = person.querySelector('.avatar').getBoundingClientRect();
+      return { height: row.height, gap: mail.left - name.right, lineDelta: Math.abs(name.bottom - mail.bottom), avatar: [avatar.width, avatar.height], grow: getComputedStyle(person.querySelector('span:not(.avatar)')).flexGrow };
+    })`);
+    assert.equal(recipientRows.length, 12);
+    assert.equal(recipientRows.every(row => row.height <= 44 && row.gap >= 3 && row.gap <= 10 && row.lineDelta < 5 && Math.abs(row.avatar[0] - row.avatar[1]) < 0.5 && row.avatar[0] <= 34 && row.grow === '1'), true, `Recipient rows stay compact with name and address on one line: ${JSON.stringify(recipientRows[0])}`);
+    const openGap = await js(`document.querySelector('.mail-attachments-disclosure summary').getBoundingClientRect().top - document.querySelector('.mail-recipient-groups').getBoundingClientRect().bottom`);
+    assert.ok(openGap >= 0 && openGap <= 8, `Expanded recipients keep a small gap to the attachments summary: ${openGap}`);
     await js('document.querySelector(".mail-recipients").open=false;document.querySelector(".reader-scroll").scrollTop=10000');
     assert.equal(await js('document.querySelector("#reader h2").getBoundingClientRect().bottom<document.querySelector(".reader-toolbar").getBoundingClientRect().bottom'), true, 'Mail header must scroll out of view');
     await js(`document.querySelector('[data-mail-find]').click();window.findInput=document.querySelector('.mail-find input');findInput.value='Строка 999';findInput.dispatchEvent(new Event('input',{bubbles:true}))`);
@@ -51,7 +75,10 @@ app.whenReady().then(async () => {
     assert.equal(await js('Boolean(document.querySelector(".reader-attachment-preview"))'), false);
     assert.equal(await js('document.querySelector(".reader-scroll").scrollTop'), 240);
     assert.equal(await js('document.querySelector(".email-frame")===readerFrame'), true);
-    await js('document.querySelector(".attachment-more summary").click();document.querySelector("[data-action=preview-attachment][data-id=image]").click()');
+    await js('document.querySelector(".mail-attachments-disclosure summary").click()');
+    assert.equal(await js('document.querySelector(".mail-attachments-disclosure").open'), true);
+    assert.equal(await js('[...document.querySelectorAll(".mail-attachment")].every(row => { const height = row.getBoundingClientRect().height; return height > 0 && height <= 34; })'), true, 'Each attachment occupies one compact row once expanded');
+    await js('document.querySelector("[data-action=preview-attachment][data-id=image]").click()');
     await waitFor('Boolean(document.querySelector(".reader-attachment-body img")?.naturalWidth)');
     assert.equal(await js('document.querySelector(".reader-scroll").hidden'), true);
     const output=path.join(root,'release/reader-space-ui');await fs.mkdir(output,{recursive:true});
@@ -125,16 +152,17 @@ app.whenReady().then(async () => {
       })()`), true, 'Reply text and Send are visible together at 200%');
       assert.equal(await js(`(() => {
         const dialog = document.querySelector('#modal');
-        return matchMedia('(prefers-reduced-transparency: no-preference) and (forced-colors: none)').matches
-          ? getComputedStyle(dialog, '::backdrop').backdropFilter.includes('12px')
-          : !getComputedStyle(dialog, '::backdrop').backdropFilter.includes('12px');
-      })()`), true, 'Compose backdrop respects the system transparency preference');
+        return getComputedStyle(dialog, '::backdrop').backdropFilter === 'none' &&
+          !getComputedStyle(dialog).backgroundColor.includes(' / ') &&
+          getComputedStyle(dialog.querySelector('.modal-header')).backgroundImage === 'none';
+      })()`), true, 'Compose stays opaque without a blurred backdrop at every transparency preference');
       if (theme === 'dark') {
         const debuggerSession = window.webContents.debugger;
         debuggerSession.attach('1.3');
         try {
           await debuggerSession.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
           assert.equal(await js('getComputedStyle(document.querySelector("#modal"), "::backdrop").backdropFilter'), 'none');
+          assert.equal(await js('!getComputedStyle(document.querySelector("#modal")).backgroundColor.includes(" / ")'), true);
           await debuggerSession.sendCommand('Emulation.setEmulatedMedia', { features: [] });
         } finally { debuggerSession.detach(); }
       }

@@ -32,6 +32,17 @@ function releaseInfo(release, installed, platform, arch) {
   if (!asset || asset.browser_download_url !== url || !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > maxSize || !/^sha256:[a-f0-9]{64}$/.test(asset.digest || '')) throw new Error(tr('У релиза нет подходящего установщика с SHA-256'));
   return { version: number, name, url, size: asset.size, sha256: asset.digest.slice(7), notes: String(release.body || '').slice(0, 12000), ...(zip || platform === 'win32' ? { restart: true } : {}) };
 }
+function latestReleaseInfo(release) {
+  if (!release || release.draft || release.prerelease) return null;
+  const number = String(release.tag_name || '').replace(/^v/, '');
+  try { version(number); } catch { return null; }
+  return { version: number, notes: String(release.body || '').slice(0, 12000) };
+}
+function storedRelease(value) {
+  if (!value || typeof value !== 'object' || typeof value.version !== 'string' || typeof value.notes !== 'string' || value.notes.length > 12000) return null;
+  try { version(value.version); } catch { return null; }
+  return { version: value.version, notes: value.notes };
+}
 function allowedURL(value) {
   const url = new URL(value);
   return url.protocol === 'https:' && !url.username && !url.password && !url.port && ['api.github.com', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com', 'github-releases.githubusercontent.com'].includes(url.hostname);
@@ -104,13 +115,17 @@ function retryableNetwork(error) {
 class Updates {
   constructor({ directory, installed, platform = process.platform, arch = process.arch, fetch, changed = () => {}, open, headerTimeout = 60000, idleTimeout = 120000, retryDelays = [1000, 3000], manifestKeys = manifests.trustedKeys }) {
     Object.assign(this, { directory, installed, platform, arch, fetch, changed, open, headerTimeout, idleTimeout, retryDelays, manifestKeys });
-    this.state = { installed, status: 'idle', autoCheck: true, lastChecked: null, available: null, progress: 0, received: 0, speed: 0, retryAt: null, error: '' };
+    this.state = { installed, status: 'idle', autoCheck: true, lastChecked: null, available: null, latestRelease: null, progress: 0, received: 0, speed: 0, retryAt: null, error: '' };
     this.busy = false;
   }
   snapshot() { return structuredClone(this.state); }
   publish(values) { Object.assign(this.state, values); this.changed(this.snapshot()); return this.snapshot(); }
   async initialize() {
     try { const saved = JSON.parse(await fs.readFile(path.join(this.directory, 'preferences.json'), 'utf8')); this.state.autoCheck = saved.autoCheck !== false; } catch { /* Default on first launch. */ }
+    try {
+      const raw = await fs.readFile(path.join(this.directory, 'release-notes.json'), 'utf8');
+      if (Buffer.byteLength(raw) <= 16384) this.state.latestRelease = storedRelease(JSON.parse(raw));
+    } catch { /* Missing or malformed release notes are ignored. */ }
   }
   async preferences(autoCheck) {
     if (typeof autoCheck !== 'boolean') throw new Error(tr('Некорректная настройка обновлений'));
@@ -136,7 +151,8 @@ class Updates {
       const response = await request(this.fetch, apiURL, signal);
       const chunks = []; let size = 0;
       for await (const chunk of response.body) { size += chunk.length; if (size > 1024 * 1024) throw new Error(tr('Слишком большой ответ GitHub')); chunks.push(Buffer.from(chunk)); }
-      const available = releaseInfo(JSON.parse(Buffer.concat(chunks).toString('utf8')), this.installed, this.platform, this.arch);
+      const release = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const available = releaseInfo(release, this.installed, this.platform, this.arch);
       if (available && this.manifestKeys) {
         const signed = await request(this.fetch, new URL(manifests.name, available.url).href, signal);
         const envelope = []; let length = 0;
@@ -151,9 +167,15 @@ class Updates {
             asset?.size !== available.size || asset.sha256 !== available.sha256) throw new Error(tr('Установщик не совпадает с подписанным манифестом'));
         available.expiresAt = manifest.expiresAt;
       }
+      const latestRelease = latestReleaseInfo(release) || this.state.latestRelease;
+      if (latestRelease && (latestRelease.version !== this.state.latestRelease?.version || latestRelease.notes !== this.state.latestRelease?.notes)) {
+        await fs.mkdir(this.directory, { recursive: true })
+          .then(() => fs.writeFile(path.join(this.directory, 'release-notes.json'), JSON.stringify(latestRelease), { mode: 0o600 }))
+          .catch(() => { /* Release notes are a best-effort cache. */ });
+      }
       const same = this.state.available?.sha256 === available?.sha256 && this.state.available?.name === available?.name && this.state.available?.size === available?.size;
       const ready = previous === 'ready' && same;
-      return this.publish({ available, status: ready ? 'ready' : previous === 'paused' && same ? 'paused' : available ? 'available' : 'current', lastChecked: new Date().toISOString(), progress: ready ? 100 : same ? this.state.progress : 0, received: same ? this.state.received : 0, speed: 0, retryAt: null });
+      return this.publish({ available, latestRelease, status: ready ? 'ready' : previous === 'paused' && same ? 'paused' : available ? 'available' : 'current', lastChecked: new Date().toISOString(), progress: ready ? 100 : same ? this.state.progress : 0, received: same ? this.state.received : 0, speed: 0, retryAt: null });
     } catch (error) { return this.publish({ status: previous, error: error.message, checkRetryAt: Math.max(this.state.checkRetryAt || 0, error.checkRetryAt || 0) || null }); }
     finally { this.busy = false; }
   }
@@ -320,4 +342,4 @@ class Updates {
     return this.snapshot();
   }
 }
-module.exports = { Updates, newer, releaseInfo, allowedURL, request, apiURL, openInstallerFile };
+module.exports = { Updates, newer, releaseInfo, latestReleaseInfo, allowedURL, request, apiURL, openInstallerFile };

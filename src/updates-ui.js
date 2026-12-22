@@ -1,7 +1,125 @@
-let updateSnapshot = { installed: '0.2.84', status: 'idle', autoCheck: true, available: null, error: '' };
+let updateSnapshot = { installed: '0.2.85', status: 'idle', autoCheck: true, available: null, latestRelease: null, error: '' };
+function updateLinkURL(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password) return null;
+    return url.href;
+  } catch { return null; }
+}
+function renderReleaseMarkdown(source) {
+  const renderInline = (value, depth = 0) => {
+    let out = '', index = 0;
+    while (index < value.length) {
+      const char = value[index];
+      if (char === '`') {
+        let run = 1;
+        while (value[index + run] === '`') run++;
+        const fence = '`'.repeat(run);
+        const end = value.indexOf(fence, index + run);
+        if (end > index + run - 1 && end !== -1) {
+          out += `<code>${esc(value.slice(index + run, end).trim())}</code>`;
+          index = end + run;
+          continue;
+        }
+        out += esc(value.slice(index, index + run));
+        index += run;
+        continue;
+      }
+      if (char === '[' && depth < 4) {
+        const link = /^\[([^\]\n]+)\]\(([^()\s]+)\)/.exec(value.slice(index));
+        const href = link && updateLinkURL(link[2]);
+        if (href) {
+          out += `<button type="button" class="update-link" data-update="open-link" data-url="${esc(href)}">${renderInline(link[1], depth + 1)}</button>`;
+          index += link[0].length;
+          continue;
+        }
+      }
+      if (char === '*' && depth < 4) {
+        if (value[index + 1] === '*') {
+          const end = value.indexOf('**', index + 2);
+          if (end > index + 2) {
+            out += `<strong>${renderInline(value.slice(index + 2, end), depth + 1)}</strong>`;
+            index = end + 2;
+            continue;
+          }
+        } else {
+          const end = value.indexOf('*', index + 1);
+          if (end > index + 1) {
+            out += `<em>${renderInline(value.slice(index + 1, end), depth + 1)}</em>`;
+            index = end + 1;
+            continue;
+          }
+        }
+      }
+      let end = index + 1;
+      while (end < value.length && !'`[*'.includes(value[end])) end++;
+      out += esc(value.slice(index, end));
+      index = end;
+    }
+    return out;
+  };
+  const lines = String(source ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const blocks = [];
+  let paragraph = [];
+  const flushParagraph = () => {
+    if (!paragraph.length) return;
+    blocks.push(`<p>${renderInline(paragraph.join(' '))}</p>`);
+    paragraph = [];
+  };
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    const fence = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      flushParagraph();
+      const marker = fence[1][0], length = fence[1].length;
+      const closing = new RegExp(`^\\s*${marker}{${length},}\\s*$`);
+      const code = [];
+      let end = index + 1;
+      for (; end < lines.length && !closing.test(lines[end]); end++) code.push(lines[end]);
+      blocks.push(`<pre class="update-code"><code>${esc(code.join('\n'))}</code></pre>`);
+      index = end;
+      continue;
+    }
+    if (!line.trim()) { flushParagraph(); continue; }
+    const heading = /^\s{0,3}(#{1,3})\s+(.+?)(?:\s+#+)?\s*$/.exec(line);
+    if (heading) {
+      flushParagraph();
+      const level = heading[1].length;
+      blocks.push(`<h${level}>${renderInline(heading[2])}</h${level}>`);
+      continue;
+    }
+    if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) { flushParagraph(); blocks.push('<hr>'); continue; }
+    if (/^\s*[-*+]\s+/.test(line)) {
+      flushParagraph();
+      const items = [];
+      for (; index < lines.length && /^\s*[-*+]\s+/.test(lines[index]); index++) items.push(`<li>${renderInline(lines[index].replace(/^\s*[-*+]\s+/, ''))}</li>`);
+      index--;
+      blocks.push(`<ul>${items.join('')}</ul>`);
+      continue;
+    }
+    const ordered = /^\s*(\d+)[.)]\s+/.exec(line);
+    if (ordered) {
+      flushParagraph();
+      const start = ordered[1].length <= 9 ? Number(ordered[1]) : 1;
+      const items = [];
+      for (; index < lines.length; index++) {
+        const item = /^\s*\d+[.)]\s+(.*)$/.exec(lines[index]);
+        if (!item) break;
+        items.push(`<li>${renderInline(item[1])}</li>`);
+      }
+      index--;
+      blocks.push(`<ol${start > 1 ? ` start="${start}"` : ''}>${items.join('')}</ol>`);
+      continue;
+    }
+    paragraph.push(line.trim());
+  }
+  flushParagraph();
+  return blocks.join('');
+}
 const promptedUpdateVersions = new Set();
 let updatePromptsReady = false;
 let updateInstallAttempt = 0, updateOpening = false, updateCheckTimer;
+let renderedUpdateNotes = { version: null, source: null };
 function maybePromptUpdate() {
   const value = updateSnapshot;
   if (!updatePromptsReady || !window.aster || !value.autoCheck || !value.available || value.error || !['available', 'ready'].includes(value.status) || promptedUpdateVersions.has(value.available.version)) return;
@@ -21,7 +139,7 @@ function updateStatus(value) {
   if (value.status === 'paused') return `${tr('Загрузка приостановлена')} · ${value.progress}% · ${bytes(value.received || 0)} / ${bytes(value.available?.size || 0)}`;
   if (value.status === 'ready') return tr('Установщик загружен, SHA-256 проверен');
   if (value.available) return `${tr("Доступна версия")} ${value.available.version}`;
-  if (value.status === 'current') return tr('У вас актуальная версия');
+  if (value.status === 'current') return value.latestRelease ? `${tr('У вас актуальная версия')} · ${tr('последний релиз')} ${value.latestRelease.version}` : tr('У вас актуальная версия');
   return tr('Обновления ещё не проверялись');
 }
 function receiveUpdate(value) {
@@ -47,21 +165,28 @@ function renderUpdates() {
   status.innerHTML = `<p class="update-status" role="status">${esc(updateStatus(value))}</p>
     ${value.lastChecked ? `<p class="form-note">${tr("Последняя проверка:")} ${esc(new Date(value.lastChecked).toLocaleString(window.asterI18n.locale))}</p>` : ''}
     ${value.status === 'downloading' ? `<progress max="100" value="${Number.isFinite(Number(value.progress)) ? Math.max(0, Math.min(100, Number(value.progress))) : 0}" aria-label="${tr("Загрузка обновления")}"></progress>` : ''}`;
-  const release = value.available;
-  if (release?.notes) {
+  const release = value.available?.notes ? value.available : value.latestRelease?.notes ? value.latestRelease : null;
+  if (release) {
     // Keep the scrollable node mounted while download and retry status changes.
     const replaceNotes = !notes.firstElementChild || notes.dataset.version !== release.version;
     const restoreFocus = replaceNotes && notes.contains(document.activeElement);
     if (replaceNotes) {
-      notes.innerHTML = '<details class="update-notes"><summary></summary><pre tabindex="0"></pre></details>';
+      notes.innerHTML = '<details class="update-notes"><summary></summary><div class="update-notes-body" tabindex="0"></div></details>';
       notes.dataset.version = release.version;
+      renderedUpdateNotes = { version: release.version, source: null };
     }
     const [summary, body] = notes.firstElementChild.children;
-    const title = `${tr('Что нового в')} ${release.version}`;
+    const title = `${tr(value.available ? 'Что нового в' : 'Что изменилось в')} ${release.version}`;
     if (summary.textContent !== title) summary.textContent = title;
-    if (body.textContent !== release.notes) body.textContent = release.notes;
+    if (renderedUpdateNotes.version !== release.version || renderedUpdateNotes.source !== release.notes) {
+      body.innerHTML = renderReleaseMarkdown(release.notes);
+      renderedUpdateNotes = { version: release.version, source: release.notes };
+    }
     if (restoreFocus) summary.focus({ preventScroll: true });
-  } else if (notes.firstElementChild) notes.replaceChildren();
+  } else {
+    renderedUpdateNotes = { version: null, source: null };
+    if (notes.firstElementChild) notes.replaceChildren();
+  }
   actions.innerHTML = `${checkWaiting ? `<p class="form-note">${tr('Повторная проверка доступна после')} ${esc(new Date(value.checkRetryAt).toLocaleTimeString(window.asterI18n.locale))}</p>` : ''}
     ${value.error ? `<p class="form-error" role="alert">${esc(errorText(value.error))}</p>` : ''}
     <div class="update-actions"><button class="secondary" data-update="checkUpdates" ${busy || value.staged || checkWaiting ? 'disabled' : ''}>${tr("Проверить обновления")}</button>
@@ -89,6 +214,14 @@ async function openDownloadedUpdate() {
 }
 document.addEventListener('click', async event => {
   const button = event.target.closest('[data-update]'); if (!button || button.disabled) return;
+  if (button.dataset.update === 'open-link') {
+    const url = updateLinkURL(button.dataset.url);
+    if (!url) return;
+    if (!window.aster) { toast(tr('Открытие внешних ссылок доступно в настольном клиенте')); return; }
+    try { await api('openLink', { url }); }
+    catch (error) { toast(errorText(error)); }
+    return;
+  }
   button.disabled = true;
   if (['pauseUpdateDownload', 'cancelUpdateDownload'].includes(button.dataset.update)) updateInstallAttempt++;
   const version = modalSequence, dialog = document.querySelector('#modal');
