@@ -134,6 +134,15 @@ async function main() {
       await measure(`${theme} compose`, ['.compose-demo-notice']);
       await run(`setModalDirty(false); document.querySelector('#modal').close(); document.querySelector('[data-action="view"][data-view="calendar"]').click()`);
       await wait(700);
+      // Choose the week view through the real control: on narrow runner screens auto mode falls back to the day view, which only shows today's events.
+      const switchedToWeek = await run(`(() => {
+        const select = document.querySelector('#calendar-mode');
+        if (!select || select.value === 'week') return false;
+        select.value = 'week';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      })()`);
+      if (switchedToWeek) await wait(700);
       // Calendar: selected mini-calendar day and every event-card kind visible in the demo week.
       const calendar = await measure(`${theme} calendar`, ['.mini-month-grid .selected-day', '.event-card.event-accepted', '.event-card.event-pending', '.event-card.event-organized', '.event-card.event-declined']);
       for (const kind of ['accepted', 'pending', 'organized', 'declined']) {
