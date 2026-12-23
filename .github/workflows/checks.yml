@@ -3,7 +3,7 @@ on:
   pull_request:
   workflow_dispatch:
   push:
-    branches: [dev]
+    branches: [dev, main]
 permissions:
   contents: read
 jobs:
