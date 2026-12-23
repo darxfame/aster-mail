@@ -43,6 +43,8 @@ const cases = [
   ['branch-guard', 'edit rules allowed', 'branch-guard.cjs', { tool_name: 'Edit', tool_input: { file_path: '.claude/rules/x.md' } }, 0, ''],
   ['post-edit', 'i18n warns', 'post-edit.cjs', { tool_name: 'Edit', tool_input: { file_path: 'src/app.js', new_string: 'el.textContent = "Привет мир";' } }, 0, 'hardcoded Cyrillic'],
   ['post-edit', 'clean edit silent', 'post-edit.cjs', { tool_name: 'Edit', tool_input: { file_path: 'src/app.js', new_string: 'el.textContent = tr("hello");' } }, 0, ''],
+  ['bash-guard', 'heredoc body ignored', 'bash-guard.cjs', b("gh pr create --body \"$(cat <<'EOF'\nNever run git push origin main without a tag.\nEOF\n)\""), 0, ''],
+  ['bash-guard', 'secret-guard bare word allowed', 'secret-guard.cjs', b('git commit -m "Update release workflow and .env.example docs"'), 0, ''],
   ['session-start', 'context emitted', 'session-start.cjs', {}, 0, 'Aster Mail project rules'],
 ];
 

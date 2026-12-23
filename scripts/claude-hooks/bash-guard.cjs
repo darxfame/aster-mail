@@ -26,17 +26,42 @@ if (input.tool_name !== 'Bash') process.exit(0);
 const command = String((input.tool_input || {}).command || '');
 if (!command.trim()) process.exit(0);
 
+// Heredoc bodies are data (commit messages, PR bodies, file contents), not commands.
+function stripHeredocs(text) {
+  const lines = text.split('\n');
+  const kept = [];
+  let delimiter = null;
+  let stripTabs = false;
+  for (const line of lines) {
+    if (delimiter === null) {
+      const match = line.match(/<<(-?)\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?/);
+      kept.push(line);
+      if (match) {
+        stripTabs = match[1] === '-';
+        delimiter = match[2];
+      }
+      continue;
+    }
+    const candidate = stripTabs ? line.replace(/^\t+/, '') : line;
+    if (candidate.trim() === delimiter) delimiter = null;
+    // Drop the body line; the surrounding command (e.g. git commit) remains.
+  }
+  return kept.join('\n');
+}
+
+const shellOnly = stripHeredocs(command);
+
 // Never force-push anything.
-if (/\bgit\b[^&;|\n]*\bpush\b[^&;|\n]*(\s--force(-with-lease)?\b|\s-f\b|\s-[A-Za-z]*f[A-Za-z]*\b)/.test(command)) {
+if (/\bgit\b[^&;|\n]*\bpush\b[^&;|\n]*(\s--force(-with-lease)?\b|\s-f\b|\s-[A-Za-z]*f[A-Za-z]*\b)/.test(shellOnly)) {
   deny('Force-push is forbidden in this repository. Push dev as a fast-forward only; release pushes to main use --atomic with a new tag.');
 }
 
 // Never move, overwrite or delete release tags.
-if (/\bgit\s+tag\b/.test(command) && /\s(-f|--force|-d|--delete)\b/.test(command)) {
+if (/\bgit\s+tag\b/.test(shellOnly) && /\s(-f|--force|-d|--delete)\b/.test(shellOnly)) {
   deny('Release tags are immutable: never reuse, move, overwrite or delete a v<version> tag.');
 }
 
-const segments = command.split(/&&|\|\||;|\n/);
+const segments = shellOnly.split(/&&|\|\||;|\n/);
 for (const raw of segments) {
   const segment = raw.trim();
   if (!segment) continue;
