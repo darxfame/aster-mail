@@ -1,167 +1,136 @@
 # Aster Mail
 
-Настольный клиент корпоративного **Microsoft Exchange OWA/EWS** для
-**macOS Apple Silicon и Windows x64**. Почта, календарь и коллеги в одном
-приложении, с прямым подключением к вашему серверу, без облака и телеметрии Aster.
+A desktop **Microsoft Exchange OWA/EWS** client for **macOS Apple Silicon and
+Windows x64**. Mail, calendar and colleagues connect directly to your server,
+without an Aster cloud or application telemetry.
 
-**[Скачать последнюю версию](https://github.com/darxfame/aster-mail/releases/latest)** ·
-[Инструкция](docs/USER-GUIDE.md) · [English](README.en.md)
+**[Download the latest release](https://github.com/darxfame/aster-mail/releases/latest)** ·
+[User guide (Russian)](docs/USER-GUIDE.md) · [Русский](README.ru.md)
 
-[![Релиз](https://img.shields.io/github/v/release/darxfame/aster-mail?cacheSeconds=300)](https://github.com/darxfame/aster-mail/releases/latest)
-[![Скачивания](https://img.shields.io/github/downloads/darxfame/aster-mail/total?label=%D0%A1%D0%BA%D0%B0%D1%87%D0%B8%D0%B2%D0%B0%D0%BD%D0%B8%D1%8F&cacheSeconds=300)](https://github.com/darxfame/aster-mail/releases)
-[![Звёзды](https://img.shields.io/github/stars/darxfame/aster-mail?label=%D0%97%D0%B2%D1%91%D0%B7%D0%B4%D1%8B&cacheSeconds=300)](https://github.com/darxfame/aster-mail/stargazers)
-[![Проверки](https://github.com/darxfame/aster-mail/actions/workflows/release.yml/badge.svg?event=push)](https://github.com/darxfame/aster-mail/actions/workflows/release.yml)
+[![Release](https://img.shields.io/github/v/release/darxfame/aster-mail?cacheSeconds=300)](https://github.com/darxfame/aster-mail/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/darxfame/aster-mail/total?cacheSeconds=300)](https://github.com/darxfame/aster-mail/releases)
+[![Stars](https://img.shields.io/github/stars/darxfame/aster-mail?cacheSeconds=300)](https://github.com/darxfame/aster-mail/stargazers)
+[![Checks](https://github.com/darxfame/aster-mail/actions/workflows/release.yml/badge.svg?event=push)](https://github.com/darxfame/aster-mail/actions/workflows/release.yml)
 
-![Aster Mail: текущий интерфейс Air Glass, вымышленные письма](docs/screenshots/mail-dark.png)
+![Current Aster Mail Air Glass interface with fictional data](docs/screenshots/mail-light.png)
 
-## Возможности
+## Features
 
-- **Почта:** папки, поиск, фильтры, быстрые действия по правому клику,
-  форматирование, вложения, серверные черновики и отдельные окна редактора.
-  Зашифрованное автосохранение восстанавливает незавершённые письма после сбоя.
-  Вставка изображений из буфера прямо в письмо — до 5 МБ на изображение.
-  Очистка корзины мягко удаляет письма и подпапки. Восстановление зависит от настроек Exchange.
-- **Коллеги:** закреплённых коллег можно вручную распределять по командам.
-  Команды и личные теги (например, роль или город) хранятся в локальном зашифрованном профиле аккаунта;
-  по тегам работают поиск контактов и подсказки получателей.
-- **Календарь:** приглашения, день/неделя/квартал, занятость коллег и поиск общего времени.
-  Встречу можно принять без отправки ответа организатору.
-  Ответы и пересылка из карточки встречи используют редактор письма с форматированием,
-  вложениями и отдельным окном. Ответ на письмо о встрече не меняет статус участия.
-  Вложения встреч: предпросмотр PDF, изображений и текстовых файлов до 20 МБ;
-  остальные поддерживаемые документы сразу открываются в приложении по умолчанию.
-  Если приложение не назначено, система предложит выбрать его.
-- **Ваш день:** вместо пустого экрана чтения — счётчик непрочитанных во входящих,
-  до пяти превью писем, ближайшие встречи на семь дней и занятость в настроенные
-  рабочие часы. Цветная шкала и окна без встреч рассчитываются по интервалам
-  календаря; пересечения считаются один раз. Цвета совпадают с легендой календаря,
-  неподтверждённые встречи отмечены штриховкой и учитываются в занятости.
-  Отменённые встречи скрыты, отклонённые видны, но не блокируют свободные окна.
-  Сверху показано ближайшее окно, под шкалой — самое длинное оставшееся.
-  При работающем соединении расписание обновляется через 15-секундный опрос.
-  Без ИИ и сохранения содержимого на диск.
-- **Рабочие сценарии:** шаблоны ответов, автоответы Exchange, «Жду ответа»
-  и локальные напоминания о письмах.
-- **Виджет macOS:** текущие встречи, отсчёт времени и расписание дня.
-- **Интерфейс:** светлая и тёмная темы Air Glass, масштаб 80–200%,
-  русский и английский языки, режим приватности уведомлений.
-- **Модули:** дополнительные возможности из каталога
-  [Aster Mail Modules](https://github.com/darxfame/aster-mail-modules).
-- **MCP:** локальный доступ агента к почте, папкам, переносу и правилам,
-  поиску встреч, занятости и подбору времени, созданию и изменению встреч;
-  включается явно; по умолчанию доступны подключение, чтение почты и календаря,
-  остальные классы выключены; отправка писем и операции со встречами в разрешённом
-  режиме выполняются без дополнительного окна Aster — разрешение запрашивает агент/harness.
-  [Подключение и ограничения](docs/MCP.md).
+- **Mail:** folders, search, filters, right-click actions, rich text, attachments,
+  server drafts and detached editors. Encrypted local recovery restores unfinished
+  messages after a crash.
+  Emptying Trash soft-deletes messages and subfolders. Recovery depends on Exchange settings.
+- **Colleagues:** manually group pinned colleagues into teams in the account's encrypted local profile. Personal tags (role, city) live there too and are searchable in contacts and recipient suggestions.
+- **Calendar:** invitations, day/week/quarter views, colleague availability and common slots.
+- **Workflows:** quick replies, Exchange automatic replies, reply tracking and local mail reminders.
+- **macOS widget:** ongoing meetings, countdowns and the day schedule.
+- **Interface:** light/dark Air Glass themes, 80–200% scale, Russian/English UI and notification privacy.
+- **Modules:** additional capabilities from [Aster Mail Modules](https://github.com/darxfame/aster-mail-modules).
+- **MCP:** connect a local agent to mail search/read, folders, moves and rules,
+  mail sending/replies/forwards, drafts and attachments, meeting operations,
+  contacts, reminders, automatic replies, settings and installed module commands.
+  It is enabled explicitly: connection, mail read and calendar read are allowed by
+  default, other classes are denied; allowed sends and calendar operations run
+  without an extra Aster dialog and the agent/harness asks for authorization.
+  [Setup and limitations (Russian)](docs/MCP.md).
 
-## Совместимость и установка
+## Requirements and installation
 
-| Требование | Поддержка |
+| Requirement | Support |
 | --- | --- |
-| macOS | 13 Ventura и новее, Apple Silicon |
+| macOS | 13 Ventura or later, Apple Silicon |
 | Windows | x64 |
-| Сервер | Exchange с HTTPS-доступом к OWA; VPN, если требуется компанией |
-| EWS | По умолчанию выключен. Для функций, требующих EWS, его можно включить в окне подключения. [Поддержка серверов с работающим OWA](docs/OWA-ONLY-PLAN.md) |
-| Вход | Формы OWA и NTLM на том же сервере; междоменный SSO/MFA пока не поддерживается |
+| Server | Exchange with HTTPS OWA access; corporate VPN if required |
+| EWS | Off by default. Available in connection settings as a compatibility mode. [OWA support](docs/OWA-ONLY-PLAN.md) |
+| Sign-in | OWA forms and same-server NTLM; cross-domain SSO/MFA is not supported yet |
 
-1. Скачайте **DMG (macOS arm64)** или **EXE (Windows x64)** из
+1. Download the **macOS arm64 DMG** or **Windows x64 EXE** from
    [GitHub Releases](https://github.com/darxfame/aster-mail/releases/latest).
-2. На Mac перенесите приложение в «Программы», на Windows запустите установщик.
-3. Подключите VPN при необходимости и укажите HTTPS-адрес OWA.
-   Без аккаунта можно выбрать деморежим с вымышленными данными.
+2. Move Aster Mail to Applications on macOS, or run the Windows installer.
+3. Connect your VPN if needed and enter your HTTPS OWA address.
+   A fictional demo is available without an account.
 
-Для macOS используется постоянная локальная подпись, без Developer ID и
-нотариализации; Windows-сборки пока без сертификата издателя. ОС может показать
-предупреждение при установке. Перед ручным обновлением полностью завершите Aster Mail.
-[Проверка загрузки и самостоятельная сборка](docs/DISTRIBUTION.md).
+macOS releases use a persistent local signing identity, without Developer ID or
+notarization; Windows releases have no publisher certificate yet. Your OS may
+show an installation warning. Quit Aster Mail before a manual update.
 
-Пока поддерживается один аккаунт, без офлайн-базы, общих ящиков и PGP/S/MIME.
-Совместимость зависит от конфигурации Exchange; доступность OWA не гарантирует
-работу всех функций. На совместимых серверах Aster через OWA отправляет письма
-с вложениями и встроенными изображениями, сохраняет черновики, настраивает
-автоответы и редактирует поддерживаемые правила. В календаре доступны ответы
-на приглашения, пересылка и принятие предложенного времени отдельной встречи.
-Для правил с неподдерживаемыми условиями или действиями доступен просмотр.
-[Подробнее об ограничениях](docs/USER-GUIDE.md#ограничения).
+One account is supported. There is no offline database, shared-mailbox or
+PGP/S/MIME support yet. Compatibility depends on your Exchange configuration;
+working OWA access does not guarantee every feature.
+On compatible servers, the default OWA connection can send attachments and
+inline images, save drafts, configure automatic replies, and edit supported
+rules. You can also respond to invitations, forward meetings, and accept a
+proposed time for an individual meeting. Rules with unsupported conditions or
+actions are available for viewing.
+[Detailed limitations (Russian)](docs/USER-GUIDE.md#ограничения).
 
-## Подключение ИИ-агента через MCP
+## Connect an AI agent through MCP
 
-Aster предоставляет локальный MCP-сервер для любого harness с поддержкой
-**stdio** на том же компьютере. Подключённый агент использует текущую сессию
-Exchange; отдельно вводить пароль в агенте не нужно.
+Aster provides a local **stdio** MCP server for any compatible harness on the
+same computer. The agent uses the current Exchange session in Aster and does
+not need your Exchange password.
 
-1. Установите Node.js 22+ для запуска MCP-сервера и откройте Aster Mail.
-2. Откройте **Настройки (шестерёнка) → MCP · Агенты** и нажмите **Включить MCP**.
-   Здесь же доступны инструкция подключения и статус сервера. Выберите Claude Code / Desktop,
-   Codex, DeepSeek Harness (dsh), Continue или Kilo Code — формат конфигурации
-   и инструкция переключатся вместе.
-3. Нажмите **Скопировать инструкцию для агента** и вставьте готовую задачу
-   в чат выбранного harness. Для ручной настройки раскройте конфигурацию.
-   Подключитесь к Exchange в Aster.
-4. После обновления Aster перезапустите MCP-подключение, чтобы обновился
-   список инструментов. Выбранное состояние MCP сохраняется после перезапуска и обновления Aster.
+1. Install Node.js 22+ for the MCP process and launch Aster Mail.
+2. Open **Settings (gear icon) → MCP · Agents** and select **Enable MCP**.
+   This section also provides connection instructions and server status.
+3. Select **Copy setup task for agent** and paste the task into your agent chat.
+   For manual setup, expand **Manual setup and configuration** and copy its config.
+   Sign in to Exchange in Aster.
+4. Restart the MCP connection after updating Aster to refresh its tool list.
 
-| Почта | Встречи |
+The MCP settings include dedicated setup and copyable configuration for
+**Claude Code / Desktop, Codex, DeepSeek Harness (dsh), Continue and Kilo Code**.
+[Harness setup examples (Russian)](docs/MCP.md#настройка-популярных-harness).
+Access is disabled by default. Your choice is kept after restarting or updating Aster until you turn MCP off.
+
+| Mail | Meetings |
 | --- | --- |
-| Поиск в текущей папке с сохранением фильтров; выбор другой папки или всего ящика; поиск по тексту, отправителю, получателю и датам; чтение писем | Список, поиск и детали встреч, отдельных повторов и рядов |
-| Создание папок, перенос до 100 писем за запрос | Проверка занятости с учётом текущего пользователя и подбор общего времени |
-| Правила Exchange для будущих входящих от заданного отправителя | Создание встреч с приглашениями и изменение существующих встреч |
+| Search the current folder with retained filters; switch folders or search the whole mailbox; search by text, sender, recipient and dates; read messages | List, search and read meetings, occurrences and series |
+| Create folders and move up to 100 messages per request | Check availability, including your own, and find common free slots |
+| Create Exchange rules for future incoming messages from an exact sender | Create meetings with invitations and update existing meetings |
 
-Например: «Найди письма от anna@example.com про договор», «Создай папку
-“Счета”, перемести туда эти письма и добавь правило для новых» или «Подбери
-на завтра час, свободный у меня и Анны, и создай встречу после подтверждения».
-Для проверки занятости и приглашения нужны точные email участников.
+Example requests: “Find mail from anna@example.com about the contract”,
+“Move these invoices into a new folder and create a rule for future mail” or
+“Find an hour when Anna and I are free tomorrow and create a meeting after
+approval.” Availability checks and invitations require exact email addresses.
 
-Для каждого класса доступа в настройках MCP выбирается режим: запрещено,
-с подтверждением в Aster или разрешено. Отправка, ответы, пересылка и операции
-со встречами при режиме «разрешено» работают без окна подтверждения в Aster;
-разрешение на отправку запрашивает агент/harness. При режиме «с подтверждением»
-Aster показывает собственное окно подтверждения, в том числе для создания папок,
-правил и переноса писем. При переходе класса отправки, календаря, правил или
-автоответов в режим «разрешено» Aster предупреждает о рисках. При переносе начала
-встречи без нового окончания длительность сохраняется; старую версию встречи нельзя
-перезаписать. Неизвестная занятость не считается свободной. После неопределённого
-результата записи агент должен проверить Exchange перед новой попыткой.
+Each MCP access class can be set to denied, ask for approval in Aster, or allowed.
+Allowed mail sends and calendar operations have no extra Aster confirmation; the
+agent/harness handles send authorization. In ask mode Aster shows its own approval
+dialog, including for folders, rules and moves. Switching the send, calendar,
+rules or automatic-replies class to allowed shows a warning. Moving a meeting's start without supplying
+an end preserves its duration; stale meeting versions cannot overwrite newer
+ones. Unknown availability is never free. An uncertain write must be checked
+in Exchange before another attempt.
 
-Также доступны серверные черновики, вложения через память, ответы на
-приглашения и отмена встреч, контакты, автоответы, напоминания, подписи, шаблоны,
-настройки и команды установленных модулей. Правило может переместить письмо,
-отметить его прочитанным или выполнить оба действия. Постоянного удаления нет. Aster должен оставаться запущенным;
-удалённое подключение с другого компьютера не поддерживается. Подключайте
-доверенный harness: прочитанные данные могут передаваться выбранному поставщику
-ИИ. [Все инструменты, параметры и ограничения](docs/MCP.md).
+Drafts, attachment transfers, meeting RSVP/cancellation, contacts, automatic
+replies, reminders, signatures, templates, settings and module commands are
+available. Rules can move mail, mark it read, or both. Permanent deletion is
+not exposed. Account/service sign-in and module installation use the existing UI. Aster must remain running; remote access from another machine
+is not supported. Use a trusted harness: it may send retrieved data to your
+chosen AI provider. [Full tool reference and limitations (Russian)](docs/MCP.md).
 
-## Документация и участие
+## Documentation and contributions
 
-- [Инструкция и рабочие сценарии](docs/USER-GUIDE.md) — настройка, почта, встречи, напоминания и обновления.
-- [Безопасность и данные](SECURITY.md) — хранение, изоляция содержимого и сообщения об уязвимостях.
-- [Разработка](CONTRIBUTING.md) · [Подпись macOS](docs/MACOS-SIGNING.md) · [Сборка Windows](docs/WINDOWS.md).
-- [Сообщить об ошибке](https://github.com/darxfame/aster-mail/issues/new/choose) · [Задачи для первого PR](https://github.com/darxfame/aster-mail/contribute).
+- [User guide and workflows (Russian)](docs/USER-GUIDE.md).
+- [Security and data (Russian)](SECURITY.md).
+- [Development](CONTRIBUTING.en.md) · [macOS signing (Russian)](docs/MACOS-SIGNING.md) · [Windows builds (Russian)](docs/WINDOWS.md).
+- [Report an issue](https://github.com/darxfame/aster-mail/issues/new/choose) · [First contributions](https://github.com/darxfame/aster-mail/contribute).
 
-Для запуска из исходников нужны Node.js 22+ и npm:
+For local development, install Node.js 22+ and npm:
 
 ```sh
 npm ci
 npm start
-# Только демо в браузере:
+# Browser demo only:
 npm run preview
 ```
 
-[MIT](LICENSE). Звуки — [CC0](assets/sounds/LICENSE.md),
-атрибуция адаптированного кода — [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE). Sounds: [CC0](assets/sounds/LICENSE.md).
+Adapted-code attribution: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Правила входящей почты доступны в **Настройки → Правила**: создание, просмотр,
-изменение условий и действий, приоритета, включение/выключение и удаление.
-Условия, действия и исключения добавляются отдельными строками. Можно задать
-отправителей из справочника, фразы по теме и тексту, фильтры по вложениям и
-получателю, перенос или копирование в папку, отметку прочтения, важность и
-остановку обработки. Правила
-с другими условиями или действиями доступны только для просмотра. Внутренние
-отправители Exchange отображаются по имени и сохраняют исходный адрес EX;
-при наличии блока правил Outlook изменения заблокированы, используйте OWA/Outlook.
-
-В **Настройки → Общие** можно включить беседы, задержку перед отправкой и выбрать
-блоки для экрана «Ваш день». Беседы группируют загруженные письма по идентификатору
-Exchange в текущем списке. Из письма можно открыть переписку во всех доступных
-папках (до 200 результатов Exchange, без черновиков). В течение выбранной задержки письмо остаётся в редакторе
-и его можно вернуть к редактированию.
+Under **Settings → General**, you can switch to conversations, set an undo-send
+delay, and choose which sections appear on Your Day. Conversation view groups
+loaded messages in the current list using the Exchange conversation ID. Open a message
+to see conversation items across folders, up to 200 Exchange results excluding drafts.
+During the send delay, you can return the message to editing.

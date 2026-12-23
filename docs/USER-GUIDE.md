@@ -1,6 +1,6 @@
 # Руководство Aster Mail
 
-[← О проекте](../README.md) · [Скачать](https://github.com/darxfame/aster-mail/releases/latest)
+[← О проекте](../README.ru.md) · [Скачать](https://github.com/darxfame/aster-mail/releases/latest)
 
 ## Быстрый старт
 

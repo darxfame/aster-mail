@@ -1,6 +1,6 @@
 # Подпись и Keychain macOS
 
-[← Разработка](../CONTRIBUTING.md) · [О проекте](../README.md)
+[← Разработка](../CONTRIBUTING.md) · [О проекте](../README.ru.md)
 
 Команды выполняются из корня репозитория.
 
