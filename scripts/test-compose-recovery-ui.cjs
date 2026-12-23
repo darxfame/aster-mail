@@ -62,7 +62,8 @@ app.whenReady().then(async () => {
   try {
     const window = await waitFor(() => BrowserWindow.getAllWindows().find(item => item.webContents.getURL().endsWith('/src/index.html') && !item.webContents.isLoading()));
     const js = code => window.webContents.executeJavaScript(code);
-    await waitFor(() => js('Boolean(document.querySelector("[data-action=demo]"))'));
+    // The welcome screen renders before boot() finishes restore; a late restore would re-apply the account and reset the composer.
+    await waitFor(() => js('Boolean(document.querySelector("[data-action=demo]")) && updatePromptsReady === true'));
     await js(`(async () => {
       const connected = await api('connect', { server: 'https://mail.example.test', username: 'fictional', password: 'fictional', remember: false, useEws: true });
       applyAccount(connected); await loadView(); await compose();
