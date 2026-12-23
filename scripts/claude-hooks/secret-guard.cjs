@@ -39,10 +39,32 @@ if (tool === 'Grep' || tool === 'Glob') {
   allow();
 }
 
+function stripHeredocs(text) {
+  const lines = text.split('\n');
+  const kept = [];
+  let delimiter = null;
+  let stripTabs = false;
+  for (const line of lines) {
+    if (delimiter === null) {
+      const match = line.match(/<<(-?)\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?/);
+      kept.push(line);
+      if (match) {
+        stripTabs = match[1] === '-';
+        delimiter = match[2];
+      }
+      continue;
+    }
+    const candidate = stripTabs ? line.replace(/^\t+/, '') : line;
+    if (candidate.trim() === delimiter) delimiter = null;
+  }
+  return kept.join('\n');
+}
+
 if (tool === 'Bash') {
   const command = String(toolInput.command || '');
-  if (READ_COMMAND.test(command)) {
-    const token = secretToken(command);
+  const commandWithoutBodies = stripHeredocs(command);
+  if (READ_COMMAND.test(commandWithoutBodies)) {
+    const token = secretToken(commandWithoutBodies);
     if (token) {
       block(`Blocked: the command appears to read local secret file "${token}". Never read, print, copy or commit credentials, keys, account data or release-signing files.`);
     }
