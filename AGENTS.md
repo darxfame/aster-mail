@@ -152,6 +152,13 @@ atomically. Verify both remote refs. Never reuse, move or overwrite an existing
 release tag. A request to push to either main branch includes authorization for
 this version/tag workflow and the existing tag-triggered release build.
 
+Docs-only exception: a fast-forward push to a main branch whose commits since
+`origin/main` change only root README files (`README.md`, `README.ru.md`,
+`README.<lang>.md`) may be pushed without a version bump, release notes or tag.
+Push the specific docs commit (e.g. `git push origin <sha>:main`), never the
+whole `dev` branch, and verify the diff first. Any other file, or a
+non-fast-forward push, still requires the release-tag workflow above.
+
 ### Release Notes
 
 Write release notes in Russian. Include only changes in that release, necessary

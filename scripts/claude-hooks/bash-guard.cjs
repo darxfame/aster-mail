@@ -1,6 +1,6 @@
 'use strict';
 
-const { readHookInput, isSecretPath } = require('./lib.cjs');
+const { readHookInput, isSecretPath, projectDir, runGit } = require('./lib.cjs');
 
 function emit(decision, reason) {
   process.stdout.write(JSON.stringify({
@@ -25,6 +25,26 @@ const input = readHookInput();
 if (input.tool_name !== 'Bash') process.exit(0);
 const command = String((input.tool_input || {}).command || '');
 if (!command.trim()) process.exit(0);
+const project = projectDir(input);
+
+// Docs-only exception: a fast-forward push to main/master whose commits only touch root README files.
+function isDocsOnlyMainPush(args) {
+  const refArgs = args.filter((t) => !t.startsWith('-'));
+  const mainRef = refArgs.find((t) => /(^|\/|:)(main|master)$/.test(t));
+  if (!mainRef) return false;
+  const colon = mainRef.indexOf(':');
+  const source = colon === -1 ? mainRef : mainRef.slice(0, colon);
+  const target = colon === -1 ? mainRef : mainRef.slice(colon + 1);
+  const remoteRef = `origin/${target.replace(/^refs\/heads\//, '')}`;
+  const sourceSha = runGit(project, ['rev-parse', '--verify', `${source}^{commit}`]);
+  const remoteSha = runGit(project, ['rev-parse', '--verify', `${remoteRef}^{commit}`]);
+  if (!sourceSha || !remoteSha) return false;
+  const behind = runGit(project, ['rev-list', '--count', `${remoteRef}..${sourceSha}`]);
+  const ahead = runGit(project, ['rev-list', '--count', `${sourceSha}..${remoteSha}`]);
+  const files = runGit(project, ['diff', '--name-only', `${remoteSha}..${sourceSha}`]).split('\n').filter(Boolean);
+  return behind !== '' && Number(behind) > 0 && ahead === '0' && files.length > 0
+    && files.every((file) => /^README(?:\.[A-Za-z0-9-]+)?\.md$/.test(file));
+}
 
 // Heredoc bodies are data (commit messages, PR bodies, file contents), not commands.
 function stripHeredocs(text) {
@@ -172,6 +192,9 @@ for (const raw of segments) {
     const pushesMain = refArgs.some((t) => /(^|\/|:)(main|master)$/.test(t));
     if (pushesMain) {
       if (!hasAtomic || !hasVersionTag) {
+        if (!pushesTags && isDocsOnlyMainPush(args)) {
+          emit('allow', 'Docs-only fast-forward push to main/master: only root README files changed since origin.');
+        }
         deny(
           'Pushing main/master requires the release-tag workflow: bump package.json/package-lock.json/src/updates-ui.js, update .github/RELEASE_NOTES.md, run checks, commit, create an annotated v<version> tag on the final commit, then push atomically: git push --atomic origin main v<version>. Never reuse an existing tag.'
         );

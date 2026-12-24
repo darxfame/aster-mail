@@ -14,6 +14,12 @@ paths:
 - Every push to `main` or `master` MUST include a new version tag on the final
   commit being pushed. Use a patch bump by default unless the user asks for a
   different version.
+- Docs-only exception: a fast-forward push to `main` or `master` may skip the
+  version bump, release notes and tag when every commit since `origin/main`
+  changes only root README files (`README.md`, `README.ru.md`, `README.<lang>.md`).
+  Push the specific docs commit (for example `git push origin <sha>:main`), not
+  the whole `dev` branch, and confirm the diff first. Any other file or a
+  non-fast-forward push still needs the full release-tag workflow.
 - Before pushing, check remote tags (`git ls-remote --tags origin`), bump
   `package.json`, `package-lock.json` and displayed fallback versions
   (`src/updates-ui.js`), and update `.github/RELEASE_NOTES.md`.

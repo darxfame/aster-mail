@@ -8,12 +8,12 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const hooks = path.join(root, 'scripts', 'claude-hooks');
 
-function run(script, payload) {
+function run(script, payload, dir = root) {
   const res = spawnSync(process.execPath, [path.join(hooks, script)], {
-    cwd: root,
+    cwd: dir,
     input: JSON.stringify(payload),
     encoding: 'utf8',
-    env: { ...process.env, CLAUDE_PROJECT_DIR: root },
+    env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
   });
   return { code: res.status, out: `${res.stdout || ''}${res.stderr || ''}`.trim() };
 }
@@ -66,6 +66,54 @@ for (const [group, name, script, payload, wantCode, wantText] of cases) {
   if (!ok) failed += 1;
   console.log(`${ok ? 'ok  ' : 'FAIL'} [${group}] ${name} (exit ${code})${ok ? '' : ` :: ${out.slice(0, 200)}`}`);
 }
+
+// Docs-only push to main: allowed only for fast-forward commits touching root README files.
+const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'aster-docs-main-'));
+const git = (...args) => spawnSync('git', args, { cwd: fixture, encoding: 'utf8' });
+git('init', '-q', '-b', 'main');
+git('config', 'user.email', 'fixture@example.com');
+git('config', 'user.name', 'Fixture');
+git('config', 'commit.gpgsign', 'false');
+fs.writeFileSync(path.join(fixture, 'README.md'), '# Fixture\n');
+fs.writeFileSync(path.join(fixture, 'src.js'), 'const a = 1;\n');
+git('add', '.');
+git('commit', '-q', '-m', 'base');
+git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+fs.writeFileSync(path.join(fixture, 'README.md'), '# Fixture\n\n![Preview](docs.png)\n');
+git('commit', '-q', '-am', 'docs');
+const docsSha = git('rev-parse', 'HEAD').stdout.trim();
+const docsCases = [
+  ['docs-only push main allowed', `git push origin main`, '"allow"'],
+  ['docs-only push specific sha allowed', `git push origin ${docsSha}:main`, '"allow"'],
+  ['docs-only push dev:main denied', `git push origin dev:main`, '"deny"'],
+  ['docs-only push with tag denied', `git push origin main v0.2.88`, '"deny"'],
+];
+for (const [name, command, wantText] of docsCases) {
+  const { code, out } = run('bash-guard.cjs', b(command), fixture);
+  const ok = code === 0 && out.includes(wantText);
+  if (!ok) failed += 1;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} [bash-guard] ${name} (exit ${code})${ok ? '' : ` :: ${out.slice(0, 200)}`}`);
+}
+fs.writeFileSync(path.join(fixture, 'src.js'), 'const a = 2;\n');
+git('commit', '-q', '-am', 'code change');
+{
+  const { code, out } = run('bash-guard.cjs', b('git push origin main'), fixture);
+  const ok = code === 0 && out.includes('"deny"');
+  if (!ok) failed += 1;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} [bash-guard] push main with code change denied (exit ${code})${ok ? '' : ` :: ${out.slice(0, 200)}`}`);
+}
+// Divergent README-only commit: origin/main is at docsSha, main is a sibling branch from base.
+git('checkout', '-q', '-b', 'other', 'HEAD~2');
+git('update-ref', 'refs/remotes/origin/main', docsSha);
+fs.writeFileSync(path.join(fixture, 'README.md'), '# Fixture\n\nother docs\n');
+git('commit', '-q', '-am', 'non-fast-forward docs');
+{
+  const { code, out } = run('bash-guard.cjs', b('git push origin other:main'), fixture);
+  const ok = code === 0 && out.includes('"deny"');
+  if (!ok) failed += 1;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} [bash-guard] non-fast-forward docs push denied (exit ${code})${ok ? '' : ` :: ${out.slice(0, 200)}`}`);
+}
+fs.rmSync(fixture, { recursive: true, force: true });
 
 // Post-edit syntax failure path with a real temporary bad file.
 const badPath = path.join(root, '.claude', '__bad_syntax__.cjs');

@@ -114,6 +114,20 @@ Every push to `main` or `master` SHALL include a new annotated version tag on th
 - **WHEN** a contributor pushes to a main branch as authorized by the repository rules
 - **THEN** the pushed commit and its new `v<version>` tag are pushed together and both remote refs are verified
 
+### Requirement: Docs-only README pushes skip the release workflow
+
+A fast-forward push to `main` or `master` whose commits since `origin/main` change only root README files (`README.md`, `README.ru.md`, `README.<lang>.md`) SHALL be allowed without a version bump, release notes, tag or atomic push, but only when the specific docs commit is pushed rather than the whole `dev` branch.
+
+#### Scenario: Docs-only README push is allowed
+
+- **WHEN** a contributor pushes a commit whose diff against `origin/main` changes only root README files and that commit is a fast-forward descendant of `origin/main`
+- **THEN** the push is allowed without a version bump, release notes or a new version tag
+
+#### Scenario: Docs-only push with other files is rejected
+
+- **WHEN** a push to a main branch would change any file other than root README files since `origin/main`, or would not fast-forward
+- **THEN** the push is refused unless it follows the release-tag workflow
+
 ### Requirement: Release signing keys stay outside the checkout
 
 Release signing keys SHALL be stored outside the repository checkout, the repository ignore rules SHALL exclude the release keys file, and no file from the release keys location SHALL be bundled into a packaged build.
