@@ -92,6 +92,7 @@ const READ_ONLY_BRANCH_FLAGS = /^(?:-[arvl]{1,3}|-[vi]|--all|--remotes|--verbose
 const READ_ONLY_TAG_FLAGS = /^(?:-l|--list|-n\d*|--ignore-case|-i|--no-color|--color(?:=\w+)?|--column(?:=\w+)?|--no-column|--sort=.+|--format=.+)$/;
 const VALUE_FLAGS = new Set(['--contains', '--no-contains', '--merged', '--no-merged', '--points-at']);
 const READ_ONLY_UTILITIES = new Set(['head', 'tail', 'grep', 'rg', 'sort', 'uniq', 'cut', 'wc', 'cat', 'tr', 'nl', 'column', 'jq', 'echo', 'printf', 'true', 'basename', 'dirname']);
+const READ_ONLY_GH_RELEASE = new Set(['view', 'list', 'verify', 'verify-asset']);
 
 function isReadOnlyListArgs(args, flagPattern) {
   let hasList = args.includes('--list') || args.includes('-l');
@@ -155,6 +156,7 @@ function isReadOnlySegment(segment) {
   if (tokens[0] === 'git') return isReadOnlyGitCommand(tokens);
   // Utilities are only read-only without file-writing options (e.g. sort -o).
   if (tokens.slice(1).some((arg) => arg === '-o' || arg.startsWith('--output'))) return false;
+  if (tokens[0] === 'gh' && tokens[1] === 'release' && READ_ONLY_GH_RELEASE.has(tokens[2] || '')) return true;
   return READ_ONLY_UTILITIES.has(tokens[0]);
 }
 
@@ -223,7 +225,11 @@ for (const raw of segments) {
   }
 
   if (/\bgh\s+release\b/.test(segment)) {
-    ask('GitHub release actions publish or modify release artifacts. Confirm the user explicitly requested this.');
+    const tokens = tokenize(segment);
+    const releaseIndex = tokens.indexOf('release');
+    if (!READ_ONLY_GH_RELEASE.has(tokens[releaseIndex + 1] || '')) {
+      ask('GitHub release actions publish or modify release artifacts. Confirm the user explicitly requested this.');
+    }
   }
 
   if (/\b(npm\s+run\s+(dist:\S+|pack:\S+|setup:mac-signing)|npx?\s+electron-builder|electron-builder\b)/.test(segment)) {
