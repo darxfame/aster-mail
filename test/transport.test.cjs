@@ -102,7 +102,7 @@ test('Electron request close before response does not reject login or discard th
 test('transport identifies Aster Mail with its running application version', async () => {
   const { calls, controller, transport } = setup();
   const pending = transport('https://mail.example.com/owa/');
-  assert.match(calls[0].req.headers['User-Agent'], new RegExp(`AsterMail/${require('../package.json').version.replace(/\./g, '\\.')}$`));
+  assert.ok(calls[0].req.headers['User-Agent'].endsWith(`AsterMail/${require('../package.json').version}`));
   const versionedController = new AbortController();
   const versioned = createTransport({ request(options) { const req = new EventEmitter(); Object.assign(req, { headers: {}, setHeader(key, value) { req.headers[key] = value; }, write() {}, end() {}, abort() {}, followRedirect() {} }); calls.push({ options, req }); return req; } }, { server: 'https://mail.example.com', username: 'alice', password: 'fictional' }, { account: 'alice' }, versionedController.signal, '9.8.7');
   const request = versioned('https://mail.example.com/owa/');
