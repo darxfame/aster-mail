@@ -76,7 +76,7 @@ test('a superseded login cannot publish a client or credentials after another ac
     session: { fromPartition: id => { const value = { id, clearStorageData: async () => {}, cookies: { get: async () => [{ value: id }] } }; sessions.push(value); return value; } },
     createTransport: (_net, account, session, signal) => Object.assign(() => {}, { account, session, signal }), net: {}, fetchContentImage() {},
     localStore: { saveLoginHint: async (account, guard) => { guard(); hints.push(account.username); }, requireEncryption() {}, load: async (_owner, guard) => { guard(); return {}; }, saveCredentials: async (account, guard) => { guard(); saved.push(account.username); }, removeCredentials: async guard => guard() },
-    dismissedMeetings: new Set(), refreshPrivacy: async () => {}, mailAlerts: [], publishMailAlerts() {}, NotificationTracker: class {}, preferences: () => ({ preview: false }), refreshWidget() {}, activeNotifications: new Set(), pollNotifications() {}, registerPrivacyShortcut() {}, mcpAccess: { retire() {} },
+    dismissedMeetings: new Set(), refreshPrivacy: async () => {}, mailAlerts: [], publishMailAlerts() {}, NotificationTracker: class {}, preferences: () => ({ preview: false }), refreshWidget() {}, activeNotifications: new Set(), moduleAlerts: new Map(), pollNotifications() {}, registerPrivacyShortcut() {}, mcpAccess: { retire() {} },
   });
   vm.runInContext(mainSource.slice(mainSource.indexOf('function retireAccount('), mainSource.indexOf('\nconst methods')), context);
   const first = context.connect({ server: 'https://mail.example.com', username: 'alice', password: 'fictional-A' }, true);

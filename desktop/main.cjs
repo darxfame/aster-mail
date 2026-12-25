@@ -450,6 +450,7 @@ async function resetLocalData() {
     const answer = await dialog.showMessageBox(window, { type: 'warning', message: tr('Сбросить локальные данные?'), detail: tr('Сохранённый пароль, подпись, коллеги и настройки будут удалены с этого компьютера. Письма и календарь в Exchange сохранятся.'), buttons: [tr('Отмена'), tr('Сбросить')], defaultId: 0, cancelId: 0 });
     if (answer.response !== 1) return false;
     ++accountEpoch;
+    forgetModuleAlerts();
     const results = await Promise.allSettled([localStore.clear(), attachmentFiles.clear(), moduleProfile.clear(), themeStore.change('clear')]);
     const failure = results.find(result => result.status === 'rejected');
     if (failure) throw failure.reason;
@@ -563,7 +564,11 @@ function notify(kind, title, body, navigation) {
   if (activeNotifications.size >= 20) { const oldest = activeNotifications.values().next().value; oldest.close(); activeNotifications.delete(oldest); }
   activeNotifications.add(notification);
   notification.asterNavigation = navigation;
-  notification.on('click', () => { if (!navigation?.sessionId || navigation.sessionId === client?.syncId) reveal(navigation); });
+  notification.on('click', () => {
+    let current = client?.syncId;
+    if (navigation?.dayModule) { try { current = moduleHost?.current().sessionId; } catch { current = null; } }
+    if (!navigation?.sessionId || navigation.sessionId === current) reveal(navigation);
+  });
   notification.on('close', () => activeNotifications.delete(notification));
   notification.on('failed', () => { activeNotifications.delete(notification); lastPollError = tr('macOS не показала уведомление. Проверьте разрешение для Aster Mail в настройках системы.'); });
   notification.show();
@@ -580,6 +585,34 @@ function notify(kind, title, body, navigation) {
 }
 function closeMailReminderAlerts() {
   for (const alert of activeNotifications) if (alert.asterNavigation?.mailReminders) { alert.close(); activeNotifications.delete(alert); }
+}
+function closeModuleAlerts(moduleId) {
+  for (const alert of [...activeNotifications]) if (alert.asterNavigation?.dayModule && (!moduleId || alert.asterNavigation.dayModule === moduleId)) { alert.close(); activeNotifications.delete(alert); }
+}
+// Module notification text is kept in memory only, bounded, to suppress repeats.
+const MODULE_ALERT_COOLDOWN = 10 * 60000, MODULE_ALERTS_PER_MINUTE = 6, MODULE_ALERTS_MAX = 200;
+const moduleAlerts = new Map();
+function moduleAlert(input, sessionId, moduleId) {
+  const text = (value, max) => typeof value === 'string' && value.trim() && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? value : null;
+  const title = text(input?.title, 120), body = text(input?.body, 400);
+  if (!title || !body) throw new Error('Invalid module notification');
+  if (privacyHidden() || !Notification.isSupported()) return { shown: false };
+  const now = Date.now(), key = `${sessionId}\0${moduleId}\0${title}\0${body}`;
+  const recent = moduleAlerts.get(key);
+  if (recent && now - recent < MODULE_ALERT_COOLDOWN) return { shown: false };
+  for (const [other, at] of moduleAlerts) if (now - at >= MODULE_ALERT_COOLDOWN) moduleAlerts.delete(other);
+  let burst = 0;
+  for (const alert of activeNotifications) if (alert.asterNavigation?.dayModule === moduleId && alert.asterNavigation.sessionId === sessionId && now - alert.asterNavigation.shownAt < 60000) ++burst;
+  if (burst >= MODULE_ALERTS_PER_MINUTE) return { shown: false };
+  if (moduleAlerts.size >= MODULE_ALERTS_MAX) moduleAlerts.delete(moduleAlerts.keys().next().value);
+  const navigation = { view: 'mail', dayModule: moduleId, sessionId, moduleKey: key, shownAt: now };
+  if (!notify('mail', title, body, navigation)) return { shown: false };
+  moduleAlerts.set(key, now);
+  return { shown: true };
+}
+function forgetModuleAlerts(moduleId) {
+  closeModuleAlerts(moduleId);
+  for (const key of moduleAlerts.keys()) if (key.includes(`\0${moduleId}\0`) || !moduleId) moduleAlerts.delete(key);
 }
 async function pollMailReminders() {
   const active = client;
@@ -653,6 +686,7 @@ function retireAccount() {
   tracker = new NotificationTracker(); lastPoll = null; lastPollError = ''; lastMailPoll = null; lastMailError = '';
   notificationSettings = preferences(); registerPrivacyShortcut(''); dismissedMeetings.clear(); widgetEvents = []; widgetDetail = null; refreshWidget(); updateTrayMenu();
   for (const n of activeNotifications) n.close(); activeNotifications.clear();
+  moduleAlerts.clear();
   return Promise.all([attachmentFiles?.clear(), ...(previous ? [previous.session.clearStorageData(), previous.images.clearStorageData()] : [])]);
 }
 async function connect(data, remember, restoring = false) {
@@ -767,6 +801,7 @@ app.whenReady().then(async () => {
   moduleHost = new ModuleHost({ electron: require('electron'), directory: packages,
     scope: () => connection && !client ? null : moduleProfile.scope(),
     save: (records, sessionId) => moduleProfile.save(records, sessionId),
+    stopped: id => forgetModuleAlerts(id),
     sdk: async (entry, method, input, context) => {
       const active = client;
       const guard = () => { moduleHost.current(entry); if (client !== active) throw new Error(tr('Сессия аккаунта завершена')); };
@@ -779,6 +814,7 @@ app.whenReady().then(async () => {
         return require('./modules.cjs').bounded({ items: events.slice(0, 200).map(event => ({ id: event.id, title: event.title, start: event.start, end: event.end, allDay: event.allDay })), truncated: events.length > 200, complete: false }, 65536);
       }
       if (method === 'ui.context') return { language: i18n.language, theme: notificationSettings.theme, timeZone: require('../src/time.js').zone(notificationSettings.timeZone), interfaceScale: notificationSettings.interfaceScale };
+      if (method === 'notifications.show') return moduleAlert(input, entry.sessionId, entry.id);
       if (method === 'ui.openView') {
         if (!context) throw new Error(tr('Действие модуля требует открытого интерфейса'));
         if (!entry.bundle.manifest.views.some(view => view.id === input.view)) throw new Error('Unknown module view');
@@ -1197,6 +1233,7 @@ app.whenReady().then(async () => {
               await themeStore.change('remove', data.id).catch(() => {});
             }
           } finally {
+            if (disabledId) forgetModuleAlerts(disabledId);
             notifyThemeChanged(disabledId);
           }
         }

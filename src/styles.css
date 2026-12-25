@@ -180,6 +180,8 @@ body.custom-theme .toast { background: var(--surface); color: var(--text); }
 .day-meeting time { display:block;font-size:12px;font-variant-numeric:tabular-nums;margin-bottom:5px; }
 .day-meeting-next time { font-size:17px;letter-spacing:-.3px; }
 .day-rhythm { padding-top:12px;border-top:1px solid var(--line);margin-top:12px; }
+.day-modules { flex:none;padding-top:12px;border-top:1px solid var(--line);margin:12px auto 0;display:grid;gap:8px; }
+.day-modules>h3 { margin:0; }
 .day-track { height:27px;background:var(--surface2);border-radius:4px;position:relative;overflow:hidden;margin-top:15px; }
 .day-block { position:absolute;height:6px;border-radius:2px; }
 .day-block.organized { background:#a080cd; }

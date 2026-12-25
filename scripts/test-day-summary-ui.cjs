@@ -143,6 +143,25 @@ app.whenReady().then(async () => {
     await js(`localPreferences.setItem('aster-day-sections', 'shortcuts'); renderDaySummary()`);
     assert.equal(await js('document.querySelectorAll(".day-shortcuts button").length'), 4);
     assert.equal(await js('document.querySelector(".day-columns")'), null);
+    await js(`connectedModules = [
+      { id: 'fictional.jira', name: 'Jira sprint', enabled: true, error: '', sessionId: 's1', commands: [], views: [{ id: 'today', title: 'Jira sprint', slot: 'day', height: 200 }, { id: 'panel', title: 'Jira', slot: 'panel' }] },
+      { id: 'fictional.off', name: 'Off', enabled: false, error: '', sessionId: 's1', commands: [], views: [{ id: 'today', title: 'Off', slot: 'day' }] },
+      { id: 'fictional.broken', name: 'Broken', enabled: true, error: 'changed', sessionId: 's1', commands: [], views: [{ id: 'today', title: 'Broken', slot: 'day' }] },
+      { id: 'fictional.many', name: 'Many', enabled: true, error: '', sessionId: 's1', commands: [], views: [1, 2, 3, 4].map(n => ({ id: 'd' + n, title: 'Many ' + n, slot: 'day', height: 1000 })) },
+    ]; renderDaySummary(); void 0`);
+    assert.equal(await js('document.querySelectorAll(".day-modules .module-view-slot").length'), 4, 'Day slot renders at most four module views');
+    assert.equal(await js('document.querySelector(".day-modules .module-view-slot").dataset.module'), 'fictional.jira');
+    assert.equal(await js('document.querySelector(".day-modules .module-view-slot").dataset.view'), 'today');
+    assert.equal(await js('document.querySelector(".day-modules .module-view-slot").style.height'), '200px');
+    assert.equal(await js('document.querySelectorAll(".day-modules .module-view-slot")[1].style.height'), '500px');
+    assert.equal(await js('document.querySelector(".day-modules").textContent.includes("Off") || document.querySelector(".day-modules").textContent.includes("Broken")'), false);
+    assert.equal(await js('document.querySelectorAll(".day-stats,.day-columns,.day-rhythm").length'), 0);
+    assert.equal(await js('document.querySelector(".day-modules") !== null && document.querySelector(".day-footer") !== null'), true, 'A day module keeps the overview visible when other sections are off');
+    await js('applyLanguage("en");renderDaySummary();void 0');
+    assert.equal(await js('document.querySelector(".day-modules h3").textContent'), 'Day modules');
+    await js('applyLanguage("ru");connectedModules = []; renderDaySummary(); void 0');
+    assert.equal(await js('document.querySelector(".day-modules")'), null);
+    assert.equal(await js('document.querySelectorAll(".day-shortcuts button").length'), 4);
 
     await js(`state.messages.slice(0, 2).forEach(message => { message.conversationId = 'fictional-thread'; }); renderMessages()`);
     assert.equal(await js('document.querySelector("[data-action=mail-thread]").getAttribute("aria-expanded")'), 'false');

@@ -2261,6 +2261,14 @@ async function boot() {
     window.aster.onNavigate(async data => {
       try {
       if (receiveMailReminderNavigation(data)) return;
+      if (data.view === 'mail' && data.dayModule) {
+        if ($('#modal').open) return;
+        const module = connectedModules.find(item => item.id === data.dayModule && item.enabled && data.sessionId === (item.sessionId || state.account?.sessionId));
+        if (!module) return;
+        await loadModuleContributions().catch(() => {});
+        window.asterModuleDay?.open(module.id);
+        return;
+      }
       if (!['mail', 'calendar'].includes(data.view)) return;
       if ($('#modal').open) { toast(tr('Сначала завершите работу с открытым окном. Уведомление сохранено в клиенте.')); return; }
       state.filter = 'all';

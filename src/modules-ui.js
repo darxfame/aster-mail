@@ -1,4 +1,4 @@
-const modulePermissionNames = () => ({ ui: tr('Открытие собственных панелей'), network: tr('Доступ к указанным сервисам'), storage: tr('Защищённые настройки модуля'), 'calendar.read': tr('Чтение основного календаря'), 'meeting.draft': tr('Заполнение черновика встречи'), 'meeting.launch': tr('Запуск приложения встречи по нажатию «Подключиться»'), 'auth.session': tr('Корпоративный вход в отдельное пространство сервиса'), events: tr('События приложения и модулей') });
+const modulePermissionNames = () => ({ ui: tr('Открытие собственных панелей'), network: tr('Доступ к указанным сервисам'), storage: tr('Защищённые настройки модуля'), 'calendar.read': tr('Чтение основного календаря'), 'meeting.draft': tr('Заполнение черновика встречи'), 'meeting.launch': tr('Запуск приложения встречи по нажатию «Подключиться»'), 'auth.session': tr('Корпоративный вход в отдельное пространство сервиса'), events: tr('События приложения и модулей'), notifications: tr('Системные уведомления') });
 function modulePermissionSummary(item) { return (item.permissions || []).map(value => modulePermissionNames()[value] || value).concat(item.authentication?.identityRedirects ? [tr('Переходы в корпоративную систему входа')] : []).join(', '); }
 function moduleCatalogGrants(item) {
   const { authentication, meetingLinks } = item;
@@ -98,9 +98,11 @@ function renderModuleContributions() {
     container.innerHTML = moduleButtons('meeting.create') + connectedModules.filter(item => item.enabled && !item.error).flatMap(item => item.views.filter(view => view.slot === 'meeting.create').map(view => moduleViewSlot(item, view))).slice(0, 4).join('');
   }
 }
+window.asterModuleDay = { open(id) { const item = connectedModules.find(item => item.id === id && item.enabled); const view = item?.views.find(view => view.slot === 'day'); if (!view) return; ++messageOpenSequence; state.selected = null; state.dayOverviewOpen = true; state.view = 'mail'; state.folder = 'inbox'; state.filter = 'all'; state.query = ''; $('#search').value = ''; renderMail(); document.querySelector(`.module-view-slot[data-module="${CSS.escape(id)}"][data-view="${CSS.escape(view.id)}"]`)?.scrollIntoView({ block: 'nearest' }); } };
 async function loadModuleContributions() {
   connectedModules = window.aster ? await api('moduleCatalog') : [];
   renderModuleContributions();
+  if (typeof renderDaySummary === 'function') renderDaySummary();
 }
 function openModulePanel(id, viewId) {
   const item = connectedModules.find(item => item.id === id && item.enabled), view = item?.views.find(view => view.id === viewId);

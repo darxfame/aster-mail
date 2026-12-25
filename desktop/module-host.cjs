@@ -6,8 +6,8 @@ const tr = require('../src/i18n.js').text;
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.woff2': 'font/woff2' };
 const csp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; worker-src 'none'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
 class ModuleHost {
-  constructor({ electron, directory, scope, save, sdk }) {
-    Object.assign(this, { electron, directory, scope, save, sdk });
+  constructor({ electron, directory, scope, save, sdk, stopped }) {
+    Object.assign(this, { electron, directory, scope, save, sdk, stopped });
     this.updating = new Set(); this.starting = new Map(); this.entries = new Map(); this.senders = new Map(); this.pending = new Map(); this.views = new Map(); this.mountRevisions = new WeakMap(); this.owners = new WeakSet(); this.saving = Promise.resolve();
     electron.ipcMain.handle('aster-module-api', async (event, method, input) => {
       try { return { ok: true, value: await this.receive(event, method, input) }; }
@@ -151,6 +151,7 @@ class ModuleHost {
   stop(id) {
     this.starting.delete(id);
     const entry = this.entries.get(id); if (!entry) return;
+    this.stopped?.(id);
     entry.retired = true; entry.controller.abort(); this.entries.delete(id);
     require('./module-auth.cjs').closeAuthentication(entry);
     entry.readyReject?.(new Error(tr('Модуль остановлен')));
@@ -267,7 +268,7 @@ class ModuleHost {
       if (method === 'ready' && role === 'runtime') { entry.readyResolve(); return true; }
       if (method === 'command' && role !== 'runtime') return this.invoke(entry.id, input.command, input.input, this.senders.get(event.sender).context);
       let definition = entry.bundle.manifest;
-      const permission = { 'network.requestOrigin': 'network', 'ui.context': 'ui', 'ui.openView': 'ui', 'network.request': 'network', 'storage.get': 'storage', 'storage.set': 'storage', 'calendar.list': 'calendar.read', 'meeting.getDraft': 'meeting.draft', 'meeting.openDraft': 'meeting.draft', 'meeting.patchDraft': 'meeting.draft', 'events.publish': 'events', 'auth.signIn': 'auth.session', 'auth.status': 'auth.session', 'auth.signOut': 'auth.session' }[method];
+      const permission = { 'network.requestOrigin': 'network', 'ui.context': 'ui', 'ui.openView': 'ui', 'network.request': 'network', 'storage.get': 'storage', 'storage.set': 'storage', 'calendar.list': 'calendar.read', 'meeting.getDraft': 'meeting.draft', 'meeting.openDraft': 'meeting.draft', 'meeting.patchDraft': 'meeting.draft', 'events.publish': 'events', 'auth.signIn': 'auth.session', 'auth.status': 'auth.session', 'auth.signOut': 'auth.session', 'notifications.show': 'notifications' }[method];
       if (!permission || !definition.permissions.includes(permission)) throw Object.assign(new Error(tr('Недостаточно разрешений модуля')), { code: 'permission-denied' });
       definition = this.definition(entry);
       if (method === 'network.requestOrigin') {
@@ -295,7 +296,7 @@ class ModuleHost {
         let token = null;
         if (input.auth !== undefined) {
           const auth = this.records().find(record => record.id === entry.id)?.auth;
-          if (input.auth !== 'session' || !definition.permissions.includes('auth.session') || !definition.authentication?.origins.includes(new URL(input.url).origin) || !auth || auth.origin !== new URL(input.url).origin || Date.parse(auth.expiresAt) <= Date.now() || input.bearer !== undefined || Object.keys(input.headers || {}).length) throw Object.assign(new Error('Service sign-in required'), { code: 'permission-denied' });
+          if (input.auth !== 'session' || !definition.permissions.includes('auth.session') || !definition.authentication?.origins.includes(new URL(input.url).origin) || !auth || auth.origin !== new URL(input.url).origin || Date.parse(auth.expiresAt) <= Date.now() || input.bearer !== undefined || input.basic !== undefined || Object.keys(input.headers || {}).length) throw Object.assign(new Error('Service sign-in required'), { code: 'permission-denied' });
           token = auth.token;
         }
         return await M.requestJSON(this.electron.net, entry.network, definition, input, entry.controller.signal, token);

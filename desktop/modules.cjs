@@ -2,7 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const tr = require('../src/i18n.js').text;
-const permissions = ['ui', 'network', 'storage', 'calendar.read', 'meeting.draft', 'meeting.launch', 'auth.session', 'events'];
+const permissions = ['ui', 'network', 'storage', 'calendar.read', 'meeting.draft', 'meeting.launch', 'auth.session', 'events', 'notifications'];
 function invalid() { throw new Error(tr('Некорректный модуль или неподдерживаемая версия API')); }
 function text(value, maximum = 80) { if (typeof value !== 'string' || !value.trim() || value.length > maximum || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(value)) invalid(); return value; }
 function relative(value) { text(value, 200); if (!/^[a-zA-Z0-9][a-zA-Z0-9_./-]*$/.test(value) || value.split('/').some(part => !part || part === '.' || part === '..')) invalid(); return value; }
@@ -74,7 +74,7 @@ function manifest(input) {
       if (!/^[a-z][a-z0-9-]{0,49}$/.test(item.id) || ids.has(item.id)) invalid();
       ids.add(item.id); text(item.title);
       if (key === 'commands' && !['topbar', 'calendar', 'meeting.create', 'internal'].includes(item.slot)) invalid();
-      if (key === 'views') { relative(item.file); if (!m.files.includes(item.file) || !/\.html$/.test(item.file) || !['panel', 'meeting.create'].includes(item.slot)) invalid(); item.height ??= 220; if (!Number.isInteger(item.height) || item.height < 100 || item.height > 500) invalid(); }
+      if (key === 'views') { relative(item.file); if (!m.files.includes(item.file) || !/\.html$/.test(item.file) || !['panel', 'meeting.create', 'day'].includes(item.slot)) invalid(); item.height ??= 220; if (!Number.isInteger(item.height) || item.height < 100 || item.height > 500) invalid(); }
     }
   }
   require('./module-settings.cjs').validate(m);
@@ -152,6 +152,8 @@ function records(input) {
 function requestJSON(net, isolatedSession, definition, data, signal, sessionToken = null) {
   bounded(data); const url = new URL(data.url);
   if (!definition.permissions.includes('network') || !definition.networkOrigins.includes(url.origin) || url.protocol !== 'https:' || url.username || url.password || url.hash || !['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(data.method || 'GET')) invalid();
+  const basic = data.basic;
+  if (basic !== undefined && (data.bearer !== undefined || !basic || typeof basic !== 'object' || Array.isArray(basic) || Object.keys(basic).some(key => !['username', 'password'].includes(key)) || ['username', 'password'].some(key => typeof basic[key] !== 'string' || !basic[key] || basic[key].length > 4096 || /[\r\n:]/.test(basic[key])))) invalid();
   const headers = data.headers || {};
   if (!headers || typeof headers !== 'object' || Array.isArray(headers) || Object.entries(headers).some(([name, value]) => !(definition.networkHeaders || []).includes(name.toLowerCase()) || typeof value !== 'string' || value.length > 4096 || /[\r\n]/.test(value))) invalid();
   return new Promise((resolve, reject) => {
@@ -172,17 +174,18 @@ function requestJSON(net, isolatedSession, definition, data, signal, sessionToke
     request.setHeader('Content-Type', 'application/json'); request.setHeader('Accept', 'application/json');
     for (const [name, value] of Object.entries(headers)) request.setHeader(name, value);
     if (sessionToken !== null) {
-      if (typeof sessionToken !== 'string' || !sessionToken || sessionToken.length > 4096 || /\s/.test(sessionToken) || data.bearer !== undefined) { cancel(); return; }
+      if (typeof sessionToken !== 'string' || !sessionToken || sessionToken.length > 4096 || /\s/.test(sessionToken) || data.bearer !== undefined || data.basic !== undefined) { cancel(); return; }
       const scheme = definition.authentication?.authorization.scheme;
       if (!/^[A-Za-z][A-Za-z0-9-]{0,31}$/.test(scheme)) { cancel(); return; }
       request.setHeader('Authorization', `${scheme} ${sessionToken}`);
     }
     if (data.bearer !== undefined) { if (typeof data.bearer !== 'string' || data.bearer.length > 4096 || /[\r\n]/.test(data.bearer)) { cancel(); return; } request.setHeader('Authorization', `Bearer ${data.bearer}`); }
+    if (basic !== undefined) request.setHeader('Authorization', `Basic ${Buffer.from(`${basic.username}:${basic.password}`).toString('base64')}`);
     request.end(data.body === undefined ? undefined : JSON.stringify(data.body));
   });
 }
 function permissionSummary(values, authentication) {
-  const labels = { ui: tr('Открытие собственных панелей'), network: tr('Доступ к указанным сервисам'), storage: tr('Защищённые настройки модуля'), 'calendar.read': tr('Чтение основного календаря'), 'meeting.draft': tr('Заполнение черновика встречи'), 'meeting.launch': tr('Запуск приложения встречи по нажатию «Подключиться»'), 'auth.session': tr('Корпоративный вход в отдельное пространство сервиса'), events: tr('События приложения и модулей') };
+  const labels = { ui: tr('Открытие собственных панелей'), network: tr('Доступ к указанным сервисам'), storage: tr('Защищённые настройки модуля'), 'calendar.read': tr('Чтение основного календаря'), 'meeting.draft': tr('Заполнение черновика встречи'), 'meeting.launch': tr('Запуск приложения встречи по нажатию «Подключиться»'), 'auth.session': tr('Корпоративный вход в отдельное пространство сервиса'), events: tr('События приложения и модулей'), notifications: tr('Системные уведомления') };
   return values.map(value => labels[value]).concat(authentication?.identityRedirects ? [tr('Переходы в корпоративную систему входа')] : []).join(', ');
 }
 function validApplicationScheme(value) {
@@ -225,4 +228,4 @@ function grantSummary(definition) {
     [tr('Серверы входа:'), [...new Set([authentication?.startOrigin, ...(authentication?.origins || []), ...(authentication?.identityOrigins || [])].filter(Boolean))].join(', ')],
   ].filter(([, value]) => value).map(([label, value]) => `${label} ${value}`).join('\n');
 }
-module.exports = { features: ['meeting.launch', 'auth.session', 'auth.start-origin', 'auth.identity-redirects', 'rpc.error-details', 'network.origin-grants', 'settings.migrations', 'appearance.palette'], optionalOriginMatches, effectiveManifest, fromFiles, relative, records, permissionSummary, grantSummary, meetingTarget, meetingLaunchSummary, validApplicationScheme, manifest, readPackage, installPackage, recordDirectory, bounded, requestJSON };
+module.exports = { features: ['meeting.launch', 'auth.session', 'auth.start-origin', 'auth.identity-redirects', 'rpc.error-details', 'network.origin-grants', 'settings.migrations', 'appearance.palette', 'day.views', 'notifications.show', 'network.basic-auth'], optionalOriginMatches, effectiveManifest, fromFiles, relative, records, permissionSummary, grantSummary, meetingTarget, meetingLaunchSummary, validApplicationScheme, manifest, readPackage, installPackage, recordDirectory, bounded, requestJSON };

@@ -8,7 +8,12 @@ const M = require('../desktop/modules.cjs');
 const example = require('../examples/modules/sandbox-demo/module.json');
 test('module API rejects unsupported contracts, paths, origins and privilege declarations', () => {
   assert.equal(M.manifest(example).type, 'hybrid');
-  for (const change of [{ apiVersion: 2 }, { main: '../outside.js' }, { permissions: ['sendMail'] }, { networkOrigins: ['http://example.test'] }, { main: '/absolute.js' }, { nodeIntegration: true }, { id: '../escape' }, { views: [{ id: 'bad', title: 'Bad', file: '../bad.html', slot: 'panel' }] }]) assert.throws(() => M.manifest({ ...example, ...change }));
+  for (const change of [{ apiVersion: 2 }, { main: '../outside.js' }, { permissions: ['sendMail'] }, { networkOrigins: ['http://example.test'] }, { main: '/absolute.js' }, { nodeIntegration: true }, { id: '../escape' }, { views: [{ id: 'bad', title: 'Bad', file: '../bad.html', slot: 'panel' }] }, { views: [{ id: 'bad', title: 'Bad', file: 'panel.html', slot: 'unknown' }] }, { views: [{ id: 'bad', title: 'Bad', file: 'panel.html', slot: 'day', height: 99 }] }, { views: [{ id: 'bad', title: 'Bad', file: 'panel.html', slot: 'day', height: 501 }] }]) assert.throws(() => M.manifest({ ...example, ...change }));
+  const day = M.manifest({ ...example, permissions: [...example.permissions, 'notifications'], views: [{ id: 'today', title: 'Today', file: 'panel.html', slot: 'day' }] });
+  assert.equal(day.views[0].height, 220);
+  assert.equal(M.manifest({ ...example, permissions: [...example.permissions, 'notifications'] }).permissions.includes('notifications'), true);
+  assert.match(M.permissionSummary(['notifications'], null), /Системные уведомления/);
+  for (const feature of ['day.views', 'notifications.show', 'network.basic-auth']) assert.ok(M.features.includes(feature));
   assert.throws(() => M.recordDirectory('/test', { id: '../x', version: '1.0.0', digest: 'a'.repeat(64) }));
   assert.throws(() => M.bounded({ text: 'x'.repeat(65536) }));
 });
@@ -44,6 +49,84 @@ test('module network broker isolates credentials, refuses undeclared destination
   const controller = new AbortController();
   const abandoned = M.requestJSON(net, isolatedSession, definition, { url: 'https://video.example.test/room' }, controller.signal); controller.abort();
   await assert.rejects(abandoned, /неизвестен/);
+});
+test('module network broker sends a Basic header only for valid credentials and never combines them with bearer or a session token', async () => {
+  let options, request;
+  const net = { request(value) { options = value; request = Object.assign(new EventEmitter(), { headers: {}, setHeader(key, value) { this.headers[key] = value; }, end() {}, abort() { this.aborted = true; } }); return request; } };
+  const definition = { permissions: ['network'], networkOrigins: ['https://jira.example.test'] }, signal = new AbortController().signal;
+  const pending = M.requestJSON(net, {}, definition, { url: 'https://jira.example.test/rest/api/3/myself', basic: { username: 'fictional@example.test', password: 'fictional-token' } }, signal);
+  assert.equal(options.credentials, 'omit'); assert.equal(options.useSessionCookies, false);
+  assert.equal(request.headers.Authorization, `Basic ${Buffer.from('fictional@example.test:fictional-token').toString('base64')}`);
+  const response = Object.assign(new EventEmitter(), { statusCode: 200 }); request.emit('response', response); response.emit('data', Buffer.from('{"accountId":"one"}')); response.emit('end');
+  assert.deepEqual(await pending, { accountId: 'one' });
+  let calls = 0;
+  const failingNet = { request() { calls++; assert.fail('Invalid credentials must not reach the network'); } };
+  for (const basic of [null, {}, { username: 'a' }, { username: '', password: 'b' }, { username: 1, password: 'b' }, { username: 'a', password: 'b\nc' }, { username: 'a\rb', password: 'c' }, { username: 'a:b', password: 'c' }, { username: 'a', password: 'b', extra: 'c' }, { username: 'a'.repeat(4097), password: 'b' }, ['a', 'b'], 'a:b'])
+    assert.throws(() => M.requestJSON(failingNet, {}, definition, { url: 'https://jira.example.test/rest/api/3/myself', basic }, signal));
+  assert.throws(() => M.requestJSON(failingNet, {}, definition, { url: 'https://jira.example.test/rest/api/3/myself', bearer: 'fictional', basic: { username: 'a', password: 'b' } }, signal));
+  assert.equal(calls, 0);
+  let ended = 0, aborted = 0;
+  const sessionNet = { request() { return Object.assign(new EventEmitter(), { headers: {}, setHeader() {}, end() { ended++; }, abort() { aborted++; } }); } };
+  const sessionAuth = { ...definition, permissions: [...definition.permissions, 'auth.session'], authentication: { type: 'browser-token', origins: ['https://jira.example.test'], identityOrigins: [], capture: { storage: 'localStorage', key: 'login', tokenPath: ['token'], expiresAtPath: ['until'] }, authorization: { scheme: 'Bearer' } } };
+  const reject = M.requestJSON(sessionNet, {}, sessionAuth, { url: 'https://jira.example.test/rest/api/3/myself', basic: { username: 'a', password: 'b' } }, signal, 'fictional-token');
+  await assert.rejects(reject); assert.equal(ended, 0); assert.equal(aborted, 1);
+});
+test('module host routes notifications.show only with the notifications permission', async () => {
+  const { ModuleHost } = require('../desktop/module-host.cjs');
+  const digest = 'd'.repeat(64), seen = [];
+  const active = { sessionId: 'one', signal: new AbortController().signal, records: [{ id: 'denied', version: '1.0.0', digest, enabled: true, data: {} }, { id: 'allowed', version: '1.0.0', digest, enabled: true, data: {} }] };
+  const host = new ModuleHost({ electron: { ipcMain: { handle() {}, on() {} } }, scope: () => active, sdk: async (entry, method, input, context) => { seen.push({ id: entry.id, method, input, context }); return { shown: true }; } });
+  for (const id of ['denied', 'allowed']) {
+    const manifest = M.manifest({ ...example, id, permissions: id === 'allowed' ? [...example.permissions, 'notifications'] : example.permissions });
+    const entry = { id, sessionId: 'one', retired: false, context: { draft: null, editorId: 'editor' }, calls: 0, bundle: { manifest, digest } };
+    host.entries.set(id, entry);
+    const sender = { mainFrame: {} }; host.senders.set(sender, { entry, role: 'view' });
+    const event = { sender, senderFrame: sender.mainFrame };
+    if (id === 'denied') await assert.rejects(host.receive(event, 'notifications.show', { title: 'Move ABC-1', body: 'Tomorrow' }), error => error.code === 'permission-denied');
+    else assert.deepEqual(await host.receive(event, 'notifications.show', { title: 'Move ABC-1', body: 'Tomorrow' }), { shown: true });
+  }
+  assert.equal(seen.length, 1); assert.equal(seen[0].id, 'allowed'); assert.equal(seen[0].method, 'notifications.show'); assert.deepEqual(seen[0].input, { title: 'Move ABC-1', body: 'Tomorrow' });
+});
+test('module notifications validate, deduplicate, rate-limit, stay private and navigate only for the current module session', async () => {
+  const vm = require('node:vm'), source = await fs.readFile(path.join(__dirname, '../desktop/main.cjs'), 'utf8');
+  const shown = [], revealed = [];
+  class FakeNotification { static isSupported() { return true; } constructor(options) { this.options = options; this.handlers = {}; shown.push(this); } on(event, handler) { this.handlers[event] = handler; } show() {} close() { this.handlers.close?.(); } }
+  let hidden = false, now = 1000000, moduleSession = 'one';
+  const context = vm.createContext({ tr: value => value, Notification: FakeNotification, privacyHidden: () => hidden, notificationSettings: { sounds: false }, activeNotifications: new Set(), client: { syncId: 'alice' }, reveal: navigation => revealed.push(navigation), lastPollError: '', process: { platform: 'linux' }, desktopAppearance: {}, iconPath: 'icon', moduleHost: { current: () => { if (moduleSession === 'retired') throw new Error('retired'); return { sessionId: moduleSession }; } }, now: () => now });
+  context.Date = { now: () => context.now() };
+  vm.runInContext(source.slice(source.indexOf('function notify('), source.indexOf('async function pollMailReminders(')), context);
+  for (const input of [undefined, {}, { title: 'Move ABC-1' }, { body: 'Tomorrow' }, { title: '   ', body: 'Tomorrow' }, { title: 'Move ABC-1', body: '' }, { title: 'x'.repeat(121), body: 'Tomorrow' }, { title: 'Move ABC-1', body: 'y'.repeat(401) }, { title: 'Move\nABC-1', body: 'Tomorrow' }, { title: 'Move ABC-1', body: 'To\u0000morrow' }, { title: 1, body: 'Tomorrow' }])
+    assert.throws(() => context.moduleAlert(input, 'one', 'jira'));
+  assert.equal(shown.length, 0);
+  assert.deepEqual({ ...context.moduleAlert({ title: 'Move ABC-1', body: 'Tomorrow' }, 'one', 'jira') }, { shown: true });
+  assert.equal(shown.length, 1); assert.equal(shown[0].options.body, 'Tomorrow');
+  assert.equal(shown[0].asterNavigation.dayModule, 'jira'); assert.equal(shown[0].asterNavigation.view, 'mail');
+  now += 1000;
+  assert.deepEqual({ ...context.moduleAlert({ title: 'Move ABC-1', body: 'Tomorrow' }, 'one', 'jira') }, { shown: false });
+  assert.equal(shown.length, 1);
+  shown[0].handlers.click(); assert.equal(revealed.length, 1); assert.equal(revealed[0].dayModule, 'jira');
+  moduleSession = 'two'; shown[0].handlers.click(); assert.equal(revealed.length, 1, 'A stale module session does not navigate');
+  moduleSession = 'retired'; shown[0].handlers.click(); assert.equal(revealed.length, 1, 'A retired module session does not navigate');
+  moduleSession = 'one';
+  hidden = true; assert.deepEqual({ ...context.moduleAlert({ title: 'Move ABC-2', body: 'Tomorrow' }, 'one', 'jira') }, { shown: false });
+  assert.equal(context.activeNotifications.size, 1, 'Privacy hides module alerts without queueing them');
+  hidden = false; assert.equal(shown.length, 1, 'A suppressed module notification is not replayed');
+  for (let index = 0; index < 6; index++) context.moduleAlert({ title: `Move ${index}`, body: 'Tomorrow' }, 'one', 'jira');
+  assert.equal(shown.length, 6);
+  assert.deepEqual({ ...context.moduleAlert({ title: 'Move burst', body: 'Tomorrow' }, 'one', 'jira') }, { shown: false });
+  assert.equal(shown.length, 6, 'Burst limit stops extra alerts');
+  context.moduleAlert({ title: 'Move ABC-1', body: 'Tomorrow' }, 'two', 'jira');
+  assert.equal(shown.length, 7, 'A new module session gets its own deduplication and burst window');
+  context.forgetModuleAlerts('jira');
+  assert.equal(context.activeNotifications.size, 0, 'Disabling a module closes its alerts');
+  now += 1000;
+  assert.deepEqual({ ...context.moduleAlert({ title: 'Move ABC-1', body: 'Tomorrow' }, 'two', 'jira') }, { shown: true });
+  assert.equal(shown.length, 8);
+  assert.match(source, /if \(method === 'notifications\.show'\) return moduleAlert\(input, entry\.sessionId, entry\.id\);/);
+  assert.match(source, /if \(disabledId\) forgetModuleAlerts\(disabledId\);/);
+  assert.match(source, /stopped: id => forgetModuleAlerts\(id\),/);
+  assert.match(source, /forgetModuleAlerts\(\);\n\s*const results = await Promise\.allSettled\(\[localStore\.clear\(\)/);
+  assert.match(source, /for \(const n of activeNotifications\) n\.close\(\); activeNotifications\.clear\(\);\n\s*moduleAlerts\.clear\(\);/);
 });
 test('module host rejects foreign frames, retired accounts and undeclared host methods', async () => {
   const { ModuleHost } = require('../desktop/module-host.cjs');
