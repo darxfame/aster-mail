@@ -125,8 +125,8 @@ test('module notifications validate, deduplicate, rate-limit, stay private and n
   assert.match(source, /if \(method === 'notifications\.show'\) return moduleAlert\(input, entry\.sessionId, entry\.id\);/);
   assert.match(source, /if \(disabledId\) forgetModuleAlerts\(disabledId\);/);
   assert.match(source, /stopped: id => forgetModuleAlerts\(id\),/);
-  assert.match(source, /forgetModuleAlerts\(\);\n\s*const results = await Promise\.allSettled\(\[localStore\.clear\(\)/);
-  assert.match(source, /for \(const n of activeNotifications\) n\.close\(\); activeNotifications\.clear\(\);\n\s*moduleAlerts\.clear\(\);/);
+  assert.match(source, /forgetModuleAlerts\(\);\r?\n\s*const results = await Promise\.allSettled\(\[localStore\.clear\(\)/);
+  assert.match(source, /for \(const n of activeNotifications\) n\.close\(\); activeNotifications\.clear\(\);\r?\n\s*moduleAlerts\.clear\(\);/);
 });
 test('module host rejects foreign frames, retired accounts and undeclared host methods', async () => {
   const { ModuleHost } = require('../desktop/module-host.cjs');
