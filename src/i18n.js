@@ -1788,6 +1788,11 @@
   english["Найдено настроек:"] = "Settings found:";
   english["Что нового"] = "What's new";
   english["В последних версиях добавились MCP, автоответы, правила, рабочие дни и часы, раздел «Ваш день», настройка навигации, модули и обновления."] = "Recent releases added MCP, auto-replies, rules, working days and hours, the “Your day” section, navigation placement, modules and updates.";
+  english["Копировать встречу"] = "Copy meeting";
+  english["Копия встречи. Проверьте участников, описание и время; исходная встреча не изменится. Вложения и форматирование описания не переносятся."] = "Meeting copy. Review attendees, description and time; the original meeting will not change. Attachments and description formatting are not copied.";
+  english["Необязательные участники перенесены в общий список участников."] = "Optional attendees were merged into the attendee list.";
+  english["Некоторые участники без корректного email не перенесены."] = "Some attendees without a valid email were not copied.";
+  english["Время исходной встречи не определено; проверьте дату и время."] = "The source meeting time is unavailable; check the date and time.";
   let language = 'ru';
   const normalize = value => value === 'en' ? 'en' : 'ru';
   function text(value) {

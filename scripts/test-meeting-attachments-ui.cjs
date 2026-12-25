@@ -91,7 +91,7 @@ app.whenReady().then(async () => {
     assert.equal(await js('$("#meeting-conflicts [role=status]").textContent'), await js('tr("Занятость не подтверждена")'));
     assert.equal(await js('document.querySelector(".meeting-card-header h2").textContent'), 'Fictional meeting');
     assert.deepEqual(await js('[...document.querySelectorAll(".meeting-toolbar button")].map(button => button.dataset.action)'),
-      ['meeting-local-reminders', 'meeting-edit', 'meeting-reply', 'meeting-reply-all', 'meeting-forward', 'meeting-delete']);
+      ['meeting-local-reminders', 'meeting-edit', 'meeting-reply', 'meeting-reply-all', 'meeting-forward', 'meeting-copy', 'meeting-delete']);
     assert.equal(await js('document.querySelectorAll("#event-rsvp, #meeting-conflicts, #meeting-scope").length'), 3);
     assert.deepEqual(await js(cardGeometry), ewsSize, 'OWA and EWS use the same meeting dialog size');
     await js(`window.pendingMeetingApi = api; api = async (operation, data) => {
