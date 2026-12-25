@@ -457,6 +457,7 @@
     "Разрешить модулю доступ к серверу?": "Allow the module to access this server?",
     "Разрешить": "Allow",
     "Дополнительные серверы с отдельным разрешением:": "Additional servers requiring permission:",
+    "любой HTTPS-сервер": "any HTTPS server",
     "Не удалось безопасно перенести настройки модуля. Прежняя версия сохранена.": "Could not safely migrate module settings. The previous version has been kept.",
     "Для обновления нужна новая версия модуля": "An update requires a newer module version",
     "Модуль уже обновляется": "The module is being updated",

@@ -7,7 +7,7 @@ function moduleCatalogGrants(item) {
     [tr('Разрешения:'), modulePermissionSummary(item) || tr('Без разрешений')],
     [tr('Сетевые адреса:'), item.networkOrigins?.join(', ')],
     [tr('Сетевые заголовки:'), item.networkHeaders?.join(', ')],
-    [tr('Дополнительные серверы с отдельным разрешением:'), item.optionalOrigins?.map(rule => rule.includeSubdomains ? `${rule.domain}, *.${rule.domain}` : rule.domain).join(', ')],
+    [tr('Дополнительные серверы с отдельным разрешением:'), item.optionalOrigins?.map(rule => rule.domain === '*' ? tr('любой HTTPS-сервер') : rule.includeSubdomains ? `${rule.domain}, *.${rule.domain}` : rule.domain).join(', ')],
     [tr('Приложение встречи:'), meetingLinks && `${meetingLinks.scheme} → ${meetingLinks.origins.join(', ')}`],
     [tr('Серверы входа:'), [...new Set([authentication?.startOrigin, ...(authentication?.origins || []), ...(authentication?.identityOrigins || [])].filter(Boolean))].join(', ')],
   ].filter(([, value]) => value).map(([label, value]) => `${label} ${value}`).join('\n');

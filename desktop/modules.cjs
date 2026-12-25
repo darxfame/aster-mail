@@ -62,7 +62,7 @@ function manifest(input) {
     if (!m.permissions.includes('network') || !Array.isArray(m.optionalOrigins) || m.optionalOrigins.length > 8) invalid();
     const domains = new Set();
     for (const rule of m.optionalOrigins) {
-      if (!rule || Object.keys(rule).some(key => !['domain', 'includeSubdomains'].includes(key)) || typeof rule.domain !== 'string' || rule.domain.length > 253 || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/.test(rule.domain) || typeof rule.includeSubdomains !== 'boolean' || domains.has(rule.domain)) invalid();
+      if (!rule || Object.keys(rule).some(key => !['domain', 'includeSubdomains'].includes(key)) || typeof rule.domain !== 'string' || rule.domain.length > 253 || rule.domain !== '*' && !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/.test(rule.domain) || typeof rule.includeSubdomains !== 'boolean' || rule.domain === '*' && !rule.includeSubdomains || domains.has(rule.domain)) invalid();
       domains.add(rule.domain);
     }
   }
@@ -195,7 +195,8 @@ function optionalOriginMatches(definition, value) {
   try {
     const url = new URL(value);
     if (origin(value) !== value || url.port) return false;
-    return (definition.optionalOrigins || []).some(rule => url.hostname === rule.domain || rule.includeSubdomains && url.hostname.endsWith(`.${rule.domain}`));
+    const domain = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/;
+    return (definition.optionalOrigins || []).some(rule => rule.domain === '*' ? domain.test(url.hostname) : url.hostname === rule.domain || rule.includeSubdomains && url.hostname.endsWith(`.${rule.domain}`));
   } catch { return false; }
 }
 function effectiveManifest(definition, grants = []) {
@@ -223,9 +224,9 @@ function grantSummary(definition) {
     [tr('Разрешения:'), permissionSummary(permissions, authentication) || tr('Без разрешений')],
     [tr('Сетевые адреса:'), networkOrigins.join(', ')],
     [tr('Сетевые заголовки:'), networkHeaders.join(', ')],
-    [tr('Дополнительные серверы с отдельным разрешением:'), (optionalOrigins || []).map(rule => rule.includeSubdomains ? `${rule.domain}, *.${rule.domain}` : rule.domain).join(', ')],
+    [tr('Дополнительные серверы с отдельным разрешением:'), (optionalOrigins || []).map(rule => rule.domain === '*' ? tr('любой HTTPS-сервер') : rule.includeSubdomains ? `${rule.domain}, *.${rule.domain}` : rule.domain).join(', ')],
     [tr('Приложение встречи:'), meetingLaunchSummary(definition)],
     [tr('Серверы входа:'), [...new Set([authentication?.startOrigin, ...(authentication?.origins || []), ...(authentication?.identityOrigins || [])].filter(Boolean))].join(', ')],
   ].filter(([, value]) => value).map(([label, value]) => `${label} ${value}`).join('\n');
 }
-module.exports = { features: ['meeting.launch', 'auth.session', 'auth.start-origin', 'auth.identity-redirects', 'rpc.error-details', 'network.origin-grants', 'settings.migrations', 'appearance.palette', 'day.views', 'notifications.show', 'network.basic-auth'], optionalOriginMatches, effectiveManifest, fromFiles, relative, records, permissionSummary, grantSummary, meetingTarget, meetingLaunchSummary, validApplicationScheme, manifest, readPackage, installPackage, recordDirectory, bounded, requestJSON };
+module.exports = { features: ['meeting.launch', 'auth.session', 'auth.start-origin', 'auth.identity-redirects', 'rpc.error-details', 'network.origin-grants', 'settings.migrations', 'appearance.palette', 'day.views', 'notifications.show', 'network.basic-auth', 'network.origin-grants-any'], optionalOriginMatches, effectiveManifest, fromFiles, relative, records, permissionSummary, grantSummary, meetingTarget, meetingLaunchSummary, validApplicationScheme, manifest, readPackage, installPackage, recordDirectory, bounded, requestJSON };

@@ -13,7 +13,10 @@ test('module API rejects unsupported contracts, paths, origins and privilege dec
   assert.equal(day.views[0].height, 220);
   assert.equal(M.manifest({ ...example, permissions: [...example.permissions, 'notifications'] }).permissions.includes('notifications'), true);
   assert.match(M.permissionSummary(['notifications'], null), /Системные уведомления/);
-  for (const feature of ['day.views', 'notifications.show', 'network.basic-auth']) assert.ok(M.features.includes(feature));
+  for (const feature of ['day.views', 'notifications.show', 'network.basic-auth', 'network.origin-grants-any']) assert.ok(M.features.includes(feature));
+  for (const optionalOrigins of [[{ domain: '*', includeSubdomains: true }], [{ domain: 'example.test', includeSubdomains: true }]]) assert.deepEqual(M.manifest({ ...example, permissions: [...example.permissions, 'network'], optionalOrigins }).optionalOrigins, optionalOrigins);
+  for (const rule of [{ domain: '*', includeSubdomains: false }, { domain: '*.*', includeSubdomains: true }, { domain: '*.example.test', includeSubdomains: true }, { domain: '*', extra: true, includeSubdomains: true }]) assert.throws(() => M.manifest({ ...example, permissions: [...example.permissions, 'network'], optionalOrigins: [rule] }));
+  assert.throws(() => M.manifest({ ...example, permissions: [...example.permissions, 'network'], optionalOrigins: [{ domain: '*', includeSubdomains: true }, { domain: '*', includeSubdomains: true }] }));
   assert.throws(() => M.recordDirectory('/test', { id: '../x', version: '1.0.0', digest: 'a'.repeat(64) }));
   assert.throws(() => M.bounded({ text: 'x'.repeat(65536) }));
 });

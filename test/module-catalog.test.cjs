@@ -87,6 +87,7 @@ test('desktop catalog displays package cards without an account and in demo, wit
     assert.match(container.innerHTML, /Fictional approved module/);
     assert.doesNotMatch(container.innerHTML, /data-action="module-approved-connect"[^>]*disabled/);
     assert.match(container.innerHTML, /<details><summary>Разрешения и сведения о модуле/);
+    assert.match(context.moduleCatalogGrants({ optionalOrigins: [{ domain: '*', includeSubdomains: true }] }), /любой HTTPS-сервер/);
   }
 });
 

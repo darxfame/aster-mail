@@ -98,3 +98,13 @@ test('optional origin grants are exact, account-scoped and cannot widen domain o
   await assert.rejects(host.receive(event, 'network.request', { url: 'https://diy.example.test/room', auth: 'session' }));
   active.sessionId = 'retired'; await assert.rejects(host.receive(event, 'network.requestOrigin', { origin: 'https://new.example.test' }));
 });
+
+test('a wildcard optional origin matches any public HTTPS host and still grants only the exact origin', async () => {
+  const d = definition(); d.optionalOrigins = [{ domain: '*', includeSubdomains: true }];
+  assert.equal(M.optionalOriginMatches(d, 'https://jira.subdomain.example.net'), true);
+  for (const url of ['http://jira.subdomain.example.net', 'https://jira.subdomain.example.net/path', 'https://jira.subdomain.example.net:8443', 'https://user@jira.subdomain.example.net', 'https://localhost', 'https://*.example.net', 'https://10.0.0.1', 'https://jira.subdomain.example.net?next=1']) assert.equal(M.optionalOriginMatches(d, url), false, url);
+  assert.equal(d.networkOrigins.includes('https://jira.subdomain.example.net'), false);
+  assert.throws(() => M.effectiveManifest(d, ['https://localhost']));
+  assert.ok(M.effectiveManifest(d, ['https://jira.subdomain.example.net']).networkOrigins.includes('https://jira.subdomain.example.net'));
+  assert.match(M.grantSummary(d), /любой HTTPS-сервер/);
+});

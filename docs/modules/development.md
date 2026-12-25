@@ -291,6 +291,14 @@ host добавляет точный origin к сетевому посредни
 формат токена и протокол приложения принадлежат manifest пакета. В host нет
 проверок по имени провайдера.
 
+Правило `{domain:"*",includeSubdomains:true}` разрешает запросить подтверждение для
+любого публичного HTTPS-хоста с корректным DNS-именем (например
+`https://jira.example.net`), не выдавая доступ заранее: как и семейство доменов,
+оно лишь допускает `network.requestOrigin` с точным origin, требует жестовое
+подтверждение и работает, только если каталог объявляет feature
+`network.origin-grants-any`. Локальные адреса, односоставные имена, IP-адреса,
+порты, пути, userinfo и маски по-прежнему отклоняются.
+
 Каталог поддерживает также опубликованный индекс `schemaVersion:1` с полями
 `id/name/version/source/sha256/permissions/networkOrigins/networkHeaders/host` и
 необязательными `authentication`, `meetingLinks`, `optionalOrigins`. Клиент читает
