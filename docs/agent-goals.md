@@ -6,7 +6,7 @@ This file is the source of truth for an agent goal in this repo. Product behavio
 
 Work only on `dev`. If the session is on another branch, switch to `dev` and do not commit there. If `dev` does not exist, create it once from `origin/main`. If `origin/dev` exists, use it; do not recreate it.
 
-Commit only files this goal changed. Do not stage unrelated dirty or untracked files. Push `origin/dev` as a fast-forward only, and set that upstream on the first push. Never force-push. A push that is not a fast-forward stops the goal.
+Commit only files this goal changed. Do not stage unrelated dirty or untracked files. Push `origin/dev` and set that upstream on the first push. Git actions on `dev` are unrestricted; on `main`/`master` ask the user before commit, push and pull request actions.
 
 Do not tag, release, or merge into `main`. Do not open a pull request to start Checks. A push to `dev` starts the existing Checks workflow. Do not add branch protection.
 

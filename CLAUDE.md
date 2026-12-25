@@ -24,8 +24,9 @@ flows against a real Exchange mailbox.
 
 Never read or commit local secret files (`.env*` except `.env.example`,
 `account.enc`, `local-data.enc`, `login-hint.*`, `notifications.json`,
-`*.p12`, `*.pfx`, `*.key`, `*.pem`, `ASTER-RELEASE-KEYS.md`). Never force-push.
-Work on `dev` for agent goals; push `main` or `master` only through the
-release-tag workflow in `AGENTS.md`.
+`*.p12`, `*.pfx`, `*.key`, `*.pem`, `ASTER-RELEASE-KEYS.md`). Git actions on
+`dev` are unrestricted; on `main` or `master` ask the user before commit, push
+and pull request actions. Release pushes to `main` follow the release-tag
+workflow in `AGENTS.md`.
 
 Hooks live in `scripts/claude-hooks/` and are registered in `.claude/settings.json`.

@@ -27,25 +27,6 @@ const command = String((input.tool_input || {}).command || '');
 if (!command.trim()) process.exit(0);
 const project = projectDir(input);
 
-// Docs-only exception: a fast-forward push to main/master whose commits only touch root README files.
-function isDocsOnlyMainPush(args) {
-  const refArgs = args.filter((t) => !t.startsWith('-'));
-  const mainRef = refArgs.find((t) => /(^|\/|:)(main|master)$/.test(t));
-  if (!mainRef) return false;
-  const colon = mainRef.indexOf(':');
-  const source = colon === -1 ? mainRef : mainRef.slice(0, colon);
-  const target = colon === -1 ? mainRef : mainRef.slice(colon + 1);
-  const remoteRef = `origin/${target.replace(/^refs\/heads\//, '')}`;
-  const sourceSha = runGit(project, ['rev-parse', '--verify', `${source}^{commit}`]);
-  const remoteSha = runGit(project, ['rev-parse', '--verify', `${remoteRef}^{commit}`]);
-  if (!sourceSha || !remoteSha) return false;
-  const behind = runGit(project, ['rev-list', '--count', `${remoteRef}..${sourceSha}`]);
-  const ahead = runGit(project, ['rev-list', '--count', `${sourceSha}..${remoteSha}`]);
-  const files = runGit(project, ['diff', '--name-only', `${remoteSha}..${sourceSha}`]).split('\n').filter(Boolean);
-  return behind !== '' && Number(behind) > 0 && ahead === '0' && files.length > 0
-    && files.every((file) => /^README(?:\.[A-Za-z0-9-]+)?\.md$/.test(file));
-}
-
 // Heredoc bodies are data (commit messages, PR bodies, file contents), not commands.
 function stripHeredocs(text) {
   const lines = text.split('\n');
@@ -161,16 +142,9 @@ function isReadOnlySegment(segment) {
 }
 
 const shellOnly = stripHeredocs(command);
-
-// Never force-push anything.
-if (/\bgit\b[^&;|\n]*\bpush\b[^&;|\n]*(\s--force(-with-lease)?\b|\s-f\b|\s-[A-Za-z]*f[A-Za-z]*\b)/.test(shellOnly)) {
-  deny('Force-push is forbidden in this repository. Push dev as a fast-forward only; release pushes to main use --atomic with a new tag.');
-}
-
-// Never move, overwrite or delete release tags.
-if (/\bgit\s+tag\b/.test(shellOnly) && /\s(-f|--force|-d|--delete)\b/.test(shellOnly)) {
-  deny('Release tags are immutable: never reuse, move, overwrite or delete a v<version> tag.');
-}
+// Project rule: git actions on dev need no approval; on main/master only commit, push and PR ask.
+const branch = runGit(project, ['branch', '--show-current']);
+const onMain = branch === 'main' || branch === 'master';
 
 const segments = shellOnly.replace(/(?:\s*2>(?:\/dev\/null|&1)|\s*>>?\s*\/dev\/null)/g, '').split(/&&|\|\||;|\n|\|/);
 const meaningful = segments.map((raw) => raw.trim()).filter(Boolean);
@@ -186,41 +160,21 @@ for (const raw of segments) {
     const tokens = segment.split(/\s+/);
     const pushIndex = tokens.findIndex((t) => t === 'push' || t === 'push"');
     if (pushIndex === -1) continue;
-    const args = tokens.slice(pushIndex + 1);
-    const hasAtomic = args.includes('--atomic');
-    const hasVersionTag = args.some((t) => /^v\d+\.\d+\.\d+$/.test(t) || /^refs\/tags\/v\d+\.\d+\.\d+$/.test(t));
-    const pushesTags = args.some((t) => t === '--tags' || t === '--follow-tags' || /^refs\/tags\//.test(t) || /^v\d+\.\d+\.\d+$/.test(t));
-    const refArgs = args.filter((t) => !t.startsWith('-'));
-    const pushesMain = refArgs.some((t) => /(^|\/|:)(main|master)$/.test(t));
-    if (pushesMain) {
-      if (!hasAtomic || !hasVersionTag) {
-        if (!pushesTags && isDocsOnlyMainPush(args)) {
-          emit('allow', 'Docs-only fast-forward push to main/master: only root README files changed since origin.');
-        }
-        deny(
-          'Pushing main/master requires the release-tag workflow: bump package.json/package-lock.json/src/updates-ui.js, update .github/RELEASE_NOTES.md, run checks, commit, create an annotated v<version> tag on the final commit, then push atomically: git push --atomic origin main v<version>. Never reuse an existing tag.'
-        );
-      }
-      ask(
-        'Release push to main/master. Confirm the version bump, release notes (Russian, ending with a joke bullet), annotated v<version> tag on HEAD and a tag name that does not exist remotely before pushing.'
-      );
-    }
-    if (pushesTags) {
-      ask('Pushing tags creates or publishes a release build. Confirm this is explicitly requested and tags are new and immutable.');
-    }
-    if (args.some((t) => t === '--delete' || t === '--prune' || t.startsWith(':'))) {
-      ask('Deleting remote branches/tags is sensitive. Confirm the exact ref and that the user asked for it.');
+    const refArgs = tokens.slice(pushIndex + 1).filter((t) => !t.startsWith('-'));
+    const targetsMain = refArgs.some((t) => /(^|\/|:)(main|master)$/.test(t));
+    if (onMain || targetsMain) {
+      ask('Push to main/master. Confirm the target ref and that the user asked for this push; release pushes follow the release-tag workflow in AGENTS.md.');
     }
     continue;
   }
 
-  if (/\bgit\s+tag\b/.test(segment)) {
-    const tokens = tokenize(segment);
-    const gitIndex = tokens.indexOf('git');
-    const readOnlyTag = gitIndex !== -1 && isReadOnlyGitCommand(tokens.slice(gitIndex));
-    if (!readOnlyTag) {
-      ask('Creating a tag is part of the release workflow and needs explicit user authorization. Confirm the tag is a new annotated v<version> on the final commit.');
-    }
+  if (onMain && /\bgit\b[^&;|\n]*\bcommit(?:\s|$)/.test(segment)) {
+    ask('Commit on main/master. Confirm the user asked to commit on this branch.');
+    continue;
+  }
+
+  if (onMain && /\bgh\s+pr\s+(?:create|merge|close|reopen|edit|comment|review|ready)\b/.test(segment)) {
+    ask('Pull request action on main/master. Confirm the user asked for this PR action.');
     continue;
   }
 
@@ -242,14 +196,6 @@ for (const raw of segments) {
 
   if (/\b(npm\s+run\s+xerj|node\s+scripts\/xerj\.cjs)\b/.test(segment) && !/--(help|version)\b/.test(segment)) {
     ask('Xerj is opt-in and requires explicit user approval for each operation, purpose and corpus. Confirm the user approved this exact run; never use --approved without consent.');
-  }
-
-  if (/\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f|branch\s+-D|checkout\s+--\s+\.|checkout\s+\.|restore\s+\.)/.test(segment)) {
-    ask('This command discards work. Confirm it will not drop unrelated dirty or untracked changes.');
-  }
-
-  if (/\bgit\s+add\s+(-A|--all|\.|\.\/)(\s|$)/.test(segment) || /\bgit\s+commit\b[^&;|\n]*\s(-a|-am|-am\s|-a\s)/.test(segment)) {
-    ask('Stage only the files this goal changed — never unrelated dirty or untracked files. Confirm the staged set before committing.');
   }
 
   const addMatch = segment.match(/\bgit\s+add\b(.*)$/);

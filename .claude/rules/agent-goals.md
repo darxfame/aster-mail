@@ -7,8 +7,9 @@ starting, continuing or stopping a goal.
   switch to `dev`; create it once from `origin/main` if it does not exist, and
   use `origin/dev` if it already exists. Do not commit on another branch.
 - Commit only files this goal changed. Never stage unrelated dirty or untracked
-  files. Push `origin/dev` as a fast-forward only and set upstream on the first
-  push. Never force-push.
+  files. Push `origin/dev` and set upstream on the first push. Git actions on
+  `dev` are unrestricted; on `main`/`master` ask the user before commit, push
+  and pull request actions.
 - Do not tag, release or merge into `main`. Do not open a pull request to start
   Checks. Do not add branch protection.
 - One named objective per goal: one observable behavior change, or the one-time
