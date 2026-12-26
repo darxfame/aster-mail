@@ -74,6 +74,22 @@ test('module network broker sends a Basic header only for valid credentials and 
   const reject = M.requestJSON(sessionNet, {}, sessionAuth, { url: 'https://jira.example.test/rest/api/3/myself', basic: { username: 'a', password: 'b' } }, signal, 'fictional-token');
   await assert.rejects(reject); assert.equal(ended, 0); assert.equal(aborted, 1);
 });
+test('module host routes ui.openExternal only with the ui permission', async () => {
+  const { ModuleHost } = require('../desktop/module-host.cjs');
+  const digest = 'd'.repeat(64), seen = [];
+  const active = { sessionId: 'one', signal: new AbortController().signal, records: [{ id: 'denied', version: '1.0.0', digest, enabled: true, data: {} }, { id: 'allowed', version: '1.0.0', digest, enabled: true, data: {} }] };
+  const host = new ModuleHost({ electron: { ipcMain: { handle() {}, on() {} } }, scope: () => active, sdk: async (entry, method, input, context) => { seen.push({ id: entry.id, method, input, context }); return true; } });
+  for (const id of ['denied', 'allowed']) {
+    const manifest = M.manifest({ ...example, id, permissions: id === 'allowed' ? example.permissions : example.permissions.filter(name => name !== 'ui') });
+    const entry = { id, sessionId: 'one', retired: false, context: {}, calls: 0, bundle: { manifest, digest } };
+    host.entries.set(id, entry);
+    const sender = { mainFrame: {} }; host.senders.set(sender, { entry, role: 'view' });
+    const event = { sender, senderFrame: sender.mainFrame };
+    if (id === 'denied') await assert.rejects(host.receive(event, 'ui.openExternal', { url: 'https://jira.example.test/browse/FIC-1' }), error => error.code === 'permission-denied');
+    else assert.equal(await host.receive(event, 'ui.openExternal', { url: 'https://jira.example.test/browse/FIC-1' }), true);
+  }
+  assert.equal(seen.length, 1);
+});
 test('module host routes notifications.show only with the notifications permission', async () => {
   const { ModuleHost } = require('../desktop/module-host.cjs');
   const digest = 'd'.repeat(64), seen = [];

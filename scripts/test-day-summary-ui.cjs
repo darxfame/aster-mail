@@ -157,6 +157,12 @@ app.whenReady().then(async () => {
     assert.equal(await js('document.querySelector(".day-modules").textContent.includes("Off") || document.querySelector(".day-modules").textContent.includes("Broken")'), false);
     assert.equal(await js('document.querySelectorAll(".day-stats,.day-columns,.day-rhythm").length'), 0);
     assert.equal(await js('document.querySelector(".day-modules") !== null && document.querySelector(".day-footer") !== null'), true, 'A day module keeps the overview visible when other sections are off');
+    await js(`localPreferences.setItem('aster-day-sections', 'stats,mail,calendar,rhythm,shortcuts'); renderDaySummary(); void 0`);
+    assert.equal(await js(`(() => {
+      const columns = document.querySelector('.day-columns'), summary = document.querySelector('.day-summary');
+      return columns !== null && summary.scrollHeight > summary.clientHeight && columns.getBoundingClientRect().height > 60 && document.querySelector('.day-footer').getBoundingClientRect().height > 0;
+    })()`), true, 'A tall day module does not collapse the day overview columns');
+    await js(`localPreferences.setItem('aster-day-sections', 'shortcuts'); renderDaySummary(); void 0`);
     await js('applyLanguage("en");renderDaySummary();void 0');
     assert.equal(await js('document.querySelector(".day-modules h3").textContent'), 'Day modules');
     await js('applyLanguage("ru");connectedModules = []; renderDaySummary(); void 0');

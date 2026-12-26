@@ -160,6 +160,7 @@ body.custom-theme .toast { background: var(--surface); color: var(--text); }
 .day-stats span { font-size:11px;line-height:1.4;color:var(--muted); }
 .day-stats small { display:block;font-size:11px;color:var(--muted); }
 .day-columns { flex:1;min-height:60px;overflow:auto;display:grid;align-content:start;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:var(--day-gap); }
+.day-summary:has(.day-modules) .day-columns { flex:1 0 auto;min-height:200px; }
 .day-columns>section { min-width:0; }
 .day-section-heading { display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap; }
 .day-summary h3 { font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px;margin:0; }

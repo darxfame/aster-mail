@@ -83,6 +83,7 @@ export async function activate(api) {
 | --- | --- | --- |
 | `ui.context`, `{}` | `ui` | Язык, тема, IANA timezone и масштаб интерфейса; без данных аккаунта |
 | `ui.openView`, `{view}` | `ui` | Только объявленное представление своего пакета, во время пользовательской команды |
+| `ui.openExternal`, `{url}` | `ui` | HTTPS-ссылка на явно разрешённый origin (не только правило optionalOrigins), при открытом интерфейсе; обычное подтверждение пользователя и браузер по умолчанию. Возвращает `true` только после открытия |
 | `storage.get`, `{}` | `storage` | JSON-состояние ТОЛЬКО своего модуля и текущего аккаунта |
 | `storage.set`, `value` | `storage` | Заменить всё своё JSON-состояние, до 16 КБ. Зашифрованное хранение host |
 | `network.request`, `{url, method?, body?, bearer?, headers?, auth?, basic?}` | `network` | HTTPS origin из manifest, методы GET/POST/PUT/PATCH/DELETE; JSON-ответ до 64 КиБ. Custom headers только объявленные `x-*`; optional Bearer задаёт Authorization; `basic` (`username`, `password`) кодируется в `Authorization: Basic`; `auth:'session'` несовместим с `bearer`, `basic` и headers |

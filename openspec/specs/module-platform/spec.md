@@ -161,3 +161,27 @@ The host SHALL record a separate user-gesture confirmation only in the main-wind
 
 - **WHEN** a module view tries to call a gesture-gated broker method without a main-frame gesture
 - **THEN** the host rejects the call even though the view has a mount context
+
+### Requirement: Module external links require approved origin and confirmation
+
+The host SHALL allow `ui.openExternal` only for modules with the `ui` permission, only with an open interface, only for HTTPS URLs without userinfo whose origin is explicitly approved (declared or granted, not an optional-origin rule alone), and SHALL show a native confirmation before opening the link in the default browser.
+
+#### Scenario: Module without the permission cannot open links
+
+- **WHEN** a module lacking the `ui` permission calls `ui.openExternal`
+- **THEN** the host rejects the call with `permission-denied`
+
+#### Scenario: Unapproved or invalid links are rejected
+
+- **WHEN** a module requests a non-HTTPS, userinfo-bearing, malformed, oversized or unapproved-origin link
+- **THEN** the host rejects the call without showing a dialog or opening a browser
+
+#### Scenario: Confirmed approved link opens in the default browser
+
+- **WHEN** a module with the `ui` permission requests an HTTPS link on an approved origin and the user confirms the native dialog
+- **THEN** the host opens exactly that URL with the system browser and returns `true`, and cancellation returns `false` without opening it
+
+#### Scenario: Retired session or closed interface blocks external links
+
+- **WHEN** the account session is retired or the main window is missing or destroyed before or during the confirmation
+- **THEN** the host rejects the call and does not open the link

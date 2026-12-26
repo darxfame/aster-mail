@@ -820,6 +820,20 @@ app.whenReady().then(async () => {
         if (!entry.bundle.manifest.views.some(view => view.id === input.view)) throw new Error('Unknown module view');
         guard(); window?.webContents.send('aster-module-action', { sessionId: entry.sessionId, id: entry.id, method, input }); return true;
       }
+      if (method === 'ui.openExternal') {
+        let url;
+        if (!input || typeof input.url !== 'string' || input.url.length > 2000) throw new Error(tr('Неподдерживаемая ссылка'));
+        try { url = new URL(input.url); } catch { throw new Error(tr('Неподдерживаемая ссылка')); }
+        if (url.protocol !== 'https:' || url.username || url.password) throw new Error(tr('Неподдерживаемая ссылка'));
+        guard();
+        if (!moduleHost.definition(entry).networkOrigins.includes(url.origin)) throw new Error(tr('Адрес сервиса не разрешён модулем'));
+        if (!context || !window || window.isDestroyed()) throw new Error(tr('Действие модуля требует открытого интерфейса'));
+        const answer = await dialog.showMessageBox(window, { type: 'question', message: tr('Открыть ссылку в браузере?'), detail: url.href.slice(0, 1500), buttons: [tr('Отмена'), tr('Открыть')], defaultId: 0, cancelId: 0 });
+        guard();
+        if (!window || window.isDestroyed()) throw new Error(tr('Действие модуля требует открытого интерфейса'));
+        if (answer.response === 1) await shell.openExternal(url.href);
+        return answer.response === 1;
+      }
       if (!active) throw new Error(tr('Сначала подключите аккаунт OWA'));
       if (!context || !window || window.isDestroyed()) throw new Error(tr('Действие модуля требует открытого интерфейса'));
       if (method === 'meeting.getDraft' && context.editorId && context.draft) return require('./modules.cjs').bounded(context.draft);
