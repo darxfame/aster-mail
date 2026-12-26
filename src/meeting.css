@@ -425,7 +425,8 @@ body.dark .avatar.tone-4 { --avatar-ink: #eda9ca; }
 #meeting-module-contributions:empty { display:none; }
 .module-view-part { width:100%; min-width:0; margin:8px 0; }
 .module-view-slot { width:100%; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:var(--surface); }
-.module-command-menu { position:relative; flex:none; }
+/* The topbar is a window drag region; only buttons and forms opt out, so the details menu must too. */
+.module-command-menu { position:relative; flex:none; -webkit-app-region:no-drag; }
 .module-command-menu summary { cursor:pointer; padding:6px 12px; border-radius:8px; font-size:20px; list-style:none; }
 .module-command-menu>div { position:absolute; top:100%; right:0; width:240px; max-height:300px; overflow:auto; padding:8px; background:var(--surface); border:1px solid var(--line); border-radius:8px; z-index:30; }
 .module-command-menu>div button { display:block; width:100%; margin:4px 0; white-space:normal; }

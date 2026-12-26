@@ -1,6 +1,8 @@
 // Explicitly fictional data. Never mixed with a connected mailbox.
 window.asterDemo = (() => {
-  const at = (days, hours, minutes = 0) => { const date = new Date(); date.setDate(date.getDate() + days); date.setHours(hours, minutes, 0, 0); return date.toISOString(); };
+  // Clamp forward offsets to the current Monday–Sunday week so the demo week always shows every event, even on weekends.
+  const tonight = new Date(), weekEnd = (7 - tonight.getDay()) % 7;
+  const at = (days, hours, minutes = 0) => { const date = new Date(); date.setDate(date.getDate() + (days > 0 ? Math.min(days, weekEnd) : days)); date.setHours(hours, minutes, 0, 0); return date.toISOString(); };
   const person = (name, email) => ({ name, email });
   const messages = [
     { id: 'demo-1', subject: 'Новый взгляд на привычные вещи', from: person('Анна Смирнова', 'anna@example.com'), date: at(0, 10, 42), read: false, flagged: true, preview: 'Собрала мысли по новому направлению. Кажется, мы нашли тот самый баланс.', html: '<p>Привет!</p><p>Собрала мысли по новому направлению. Кажется, мы нашли тот самый баланс между простотой и возможностями.</p><p>Хочется, чтобы рабочие инструменты оставляли больше пространства для самого важного. Меньше визуального шума, больше внимания к деталям.</p><h3>Что предлагаю обсудить</h3><ul><li>Единую структуру для почты, встреч и контактов</li><li>Спокойные цвета и понятную навигацию</li><li>Маленькие детали, которые делают день проще</li></ul><p>Первые наброски — во вложении. Посмотри, когда будет свободная минутка, и давай обсудим на встрече завтра.</p><p>Хорошего дня!<br>Анна</p>', attachments: [{ id: 'demo-attachment', name: 'Направление проекта.txt', size: 1850 }], hasAttachments: true, folder: 'inbox' },
