@@ -1,4 +1,4 @@
-let updateSnapshot = { installed: '0.2.89', status: 'idle', autoCheck: true, available: null, latestRelease: null, error: '' };
+let updateSnapshot = { installed: '0.2.90', status: 'idle', autoCheck: true, available: null, latestRelease: null, error: '' };
 function updateLinkURL(value) {
   try {
     const url = new URL(value);
