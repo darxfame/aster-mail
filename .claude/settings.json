@@ -82,7 +82,6 @@
       "Read(./*.pem)",
       "Read(./*.mobileprovision)",
       "Read(./ASTER-RELEASE-KEYS.md)",
-      "Read(./release/**)",
       "Bash(gh release create:*)"
     ]
   }

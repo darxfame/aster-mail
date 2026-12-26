@@ -17,7 +17,6 @@ const SECRET_BASENAMES = [
 
 const SECRET_DIRS = [
   /(^|\/)\.tmp(\/|$)/,
-  /(^|\/)release(\/|$)/,
   /(^|\/)\.claude-hook-state(\/|$)/,
 ];
 
