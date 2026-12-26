@@ -1651,6 +1651,7 @@
   english["Кнопка «Обновить приложение» скачает, проверит и откроет установщик. Завершите установку по его инструкциям; приложение не закрывается автоматически."] = "Update downloads, verifies and opens the installer. Follow its instructions to finish installing; the app will not quit automatically.";
   english["Позже"] = "Later";
   english["Обновить приложение"] = "Update app";
+  english["Обновление модуля"] = "Module update";
   english["Ширина списка писем"] = "Message list width";
   english["Выберите масштаб от 80% до 150%"] = "Choose a scale from 80% to 150%";
   english["Масштаб интерфейса и текста"] = "Interface and text scale";

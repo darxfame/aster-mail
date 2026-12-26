@@ -12,7 +12,7 @@ function moduleCatalogGrants(item) {
     [tr('Серверы входа:'), [...new Set([authentication?.startOrigin, ...(authentication?.origins || []), ...(authentication?.identityOrigins || [])].filter(Boolean))].join(', ')],
   ].filter(([, value]) => value).map(([label, value]) => `${label} ${value}`).join('\n');
 }
-let connectedModules = [], moduleMountState = '', moduleMountBusy = false;
+let connectedModules = [], moduleMountState = '', moduleMountBusy = false, moduleUpdates = [], moduleUpdateCatalog = null, moduleUpdateCheckKey = null;
 function moduleSettingsMarkup() {
   return `<p class="form-note">${tr('Установленные модули работают в песочнице. Их настройки доступны без входа в Exchange.')}</p><p class="form-note">${tr('Модули автора и предложения сообщества — в репозитории Aster Mail Modules.')}</p><p><button type="button" class="secondary" data-action="link" data-url="https://github.com/darxfame/aster-mail-modules">${tr('Модули автора · предложить свой модуль')}</button></p><button type="button" class="primary" data-action="module-approved-list">${tr('Каталог одобренных модулей')}</button> <button type="button" class="secondary" data-action="module-import" ${!window.aster ? 'disabled' : ''}>${tr('Подключить модуль')}</button> <button type="button" class="secondary" data-action="module-github" ${!window.aster ? 'disabled' : ''}>${tr('Подключить с GitHub')}</button><div id="module-list" aria-live="polite"></div>`;
 }
@@ -28,6 +28,7 @@ async function refreshModuleList() {
   try {
     const catalog = await api('moduleAuthorCatalog');
     if (!container.isConnected || container.dataset.refreshId !== refreshId) return;
+    moduleUpdateCatalog = catalog; moduleUpdates = moduleUpdatesFor(catalog); renderModuleUpdateIndicator();
     for (const row of container.querySelectorAll('[data-module]')) {
       const installed = connectedModules.find(item => item.id === row.dataset.module), next = catalog.modules.find(item => item.manifest.id === installed?.id);
       if (!next || !moduleVersionNewer(next.manifest.version, installed.version)) continue;
@@ -57,6 +58,7 @@ async function handleModuleAction(button) {
   if (action === 'module-approved-cancel') return resetModuleConfirmation(button.closest('.module-catalog-row'));
   if (action === 'module-github') return moduleGitHubDialog();
   if (action === 'module-panel') return openModulePanel(id, button.dataset.view);
+  if (action === 'module-updates') return openModuleUpdates();
   const form = button.closest('#event-form');
   if (form?.dataset.editing === 'true') return;
   button.disabled = true;
@@ -103,6 +105,9 @@ async function loadModuleContributions() {
   connectedModules = window.aster ? await api('moduleCatalog') : [];
   renderModuleContributions();
   if (typeof renderDaySummary === 'function') renderDaySummary();
+  moduleUpdates = moduleUpdateCatalog ? moduleUpdatesFor(moduleUpdateCatalog) : [];
+  renderModuleUpdateIndicator();
+  void checkModuleUpdates();
 }
 function openModulePanel(id, viewId) {
   const item = connectedModules.find(item => item.id === id && item.enabled), view = item?.views.find(view => view.id === viewId);
@@ -229,4 +234,42 @@ function moduleVersionNewer(next, previous) {
   const a = next.split('.').map(BigInt), b = previous.split('.').map(BigInt);
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
   return false;
+}
+
+function moduleUpdatesFor(catalog) {
+  return (catalog?.modules || []).flatMap(entry => {
+    const installed = connectedModules.find(item => item.id === entry.manifest.id);
+    return installed && entry.compatible !== false && moduleVersionNewer(entry.manifest.version, installed.version) ? [{ id: installed.id, name: entry.manifest.name || installed.name, version: entry.manifest.version }] : [];
+  });
+}
+
+function renderModuleUpdateIndicator() {
+  const button = document.querySelector('.statusbar [data-action="module-updates"]');
+  if (!button) return;
+  button.hidden = !moduleUpdates.length;
+  button.classList.toggle('update-available', Boolean(moduleUpdates.length));
+  button.textContent = moduleUpdates.length ? tr('Обновление модуля') + (moduleUpdates.length > 1 ? ` · ${moduleUpdates.length}` : '') : '';
+  button.title = moduleUpdates.length ? `${tr('Доступно обновление:')} ${moduleUpdates.map(item => `${item.name} ${item.version}`).join(', ')}` : '';
+}
+
+async function checkModuleUpdates() {
+  const key = state.account?.sessionId || '';
+  if (!window.aster || !connectedModules.length || moduleUpdateCheckKey === key) return;
+  moduleUpdateCheckKey = key;
+  let catalog;
+  try { catalog = await api('moduleAuthorCatalog'); }
+  catch { moduleUpdateCheckKey = null; return; }
+  if ((state.account?.sessionId || '') !== key) return;
+  moduleUpdateCatalog = catalog;
+  moduleUpdates = moduleUpdatesFor(catalog);
+  renderModuleUpdateIndicator();
+}
+
+async function openModuleUpdates() {
+  if (!document.querySelector('#settings-form')) {
+    if (document.querySelector('#modal').open || modalBusy) { toast(tr('Сначала завершите работу с открытым окном')); return; }
+    await settingsModal();
+  }
+  const tab = document.querySelector('#settings-tab-modules');
+  selectSettingsTab(tab); tab.focus();
 }

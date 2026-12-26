@@ -70,6 +70,11 @@ app.whenReady().then(async () => {
   assert.equal(await wc.executeJavaScript('document.querySelector("#module-list").textContent.includes("service.example.test")'), false);
   assert.equal(await wc.executeJavaScript('document.querySelector("#module-list").textContent.includes("Переходы в корпоративную систему входа")'), true);
   assert.equal(await wc.executeJavaScript('document.querySelector("#module-list .module-catalog-row").scrollWidth <= document.querySelector("#module-list .module-catalog-row").clientWidth'), true);
+  const indicator = 'document.querySelector(".statusbar [data-action=module-updates]")';
+  assert.equal(await wc.executeJavaScript(`${indicator}.hidden`), true);
+  assert.equal(await wc.executeJavaScript(`${indicator}.classList.contains("update-available")`), false);
+  assert.equal(await wc.executeJavaScript(`handleAction(${indicator}).then(() => document.querySelector("#toast").textContent)`), 'Сначала завершите работу с открытым окном');
+  assert.equal(await wc.executeJavaScript('Boolean(document.querySelector("#settings-form"))'), false);
   await new Promise(resolve => setTimeout(resolve, 150));
   await capture('connected.png');
   await wc.executeJavaScript(`(async () => {
@@ -83,9 +88,14 @@ app.whenReady().then(async () => {
   })()`);
   assert.equal(await wc.executeJavaScript('document.querySelector("#module-list .module-update").textContent.includes("1.1.0")'), true);
   assert.equal(await wc.executeJavaScript('fixtureUpdateWrites'), 0);
+  assert.equal(await wc.executeJavaScript(`${indicator}.hidden`), false);
+  assert.equal(await wc.executeJavaScript(`${indicator}.classList.contains("update-available")`), true);
+  assert.equal(await wc.executeJavaScript(`${indicator}.textContent`), 'Обновление модуля');
+  assert.equal(await wc.executeJavaScript(`${indicator}.title`), 'Доступно обновление: Fictional meetings 1.1.0');
   await capture('module-update.png');
   await wc.executeJavaScript('handleModuleAction(document.querySelector("#module-list [data-action=module-approved-connect]"))');
   assert.equal(await wc.executeJavaScript('fixtureUpdateWrites'), 0);
+  assert.equal(await wc.executeJavaScript(`${indicator}.hidden`), false);
   assert.match(await wc.executeJavaScript('document.querySelector("#module-list .module-confirm-note").textContent'), /Чтение основного календаря/);
   await wc.executeJavaScript('handleModuleAction(document.querySelector("#module-list [data-action=module-approved-connect]"))');
   assert.equal(await wc.executeJavaScript('fixtureUpdateWrites'), 1);
@@ -94,9 +104,12 @@ app.whenReady().then(async () => {
   await wc.executeJavaScript(`(async () => { fixtureAcceptUpdate=true; const button=document.querySelector('#module-list [data-action=module-approved-connect]'); await handleModuleAction(button); await handleModuleAction(button); })()`);
   assert.equal(await wc.executeJavaScript('fixtureUpdateWrites'), 2);
   assert.equal(await wc.executeJavaScript('document.querySelectorAll("#module-list .module-update").length'), 0);
+  assert.equal(await wc.executeJavaScript(`${indicator}.hidden`), true);
+  assert.equal(await wc.executeJavaScript(`${indicator}.textContent`), '');
   await wc.executeJavaScript('api=async()=>{throw new Error("Fictional offline catalog")}; refreshModuleList()');
   assert.equal(await wc.executeJavaScript('Boolean(document.querySelector("#module-list [data-action=module-panel]"))'), true);
   assert.equal(await wc.executeJavaScript('Boolean(document.querySelector("#module-list [data-action=module-check-updates]"))'), true);
+  assert.equal(await wc.executeJavaScript(`${indicator}.hidden`), true);
   await wc.executeJavaScript(`(() => {
     connectedModules=[{id:'fictional.module',sessionId:'fictional-module-session',enabled:true,commands:[{id:'create-room',title:'Создать комнату',slot:'meeting.create'}],views:[{id:'settings',title:'Настроить',slot:'panel',height:500}]}];
     eventModal(); const form=document.querySelector('#event-form'); form.elements.title.value='Встреча команды'; form.elements.body.value='Повестка встречи';
@@ -139,6 +152,23 @@ app.whenReady().then(async () => {
   await wc.executeJavaScript('document.querySelector("#modal").close(); window.aster=null; renderSidebar()');
   await new Promise(resolve => setTimeout(resolve, 250));
   await capture('sidebar.png');
-  console.log('PASS: sidebar layout; public catalog; demo availability; installed updates with explicit confirmation and offline recovery; single room button; success and failures stay inside meeting; saved meetings have no creation controls');
+  await wc.executeJavaScript(`(async () => {
+    window.aster={}; state.account=null; state.demo=true;
+    const catalog={revision:'a'.repeat(40),modules:[{manifest:{id:'fictional.module',name:'Fictional meetings',version:'1.1.0'},digest:'b'.repeat(64)}]};
+    api=async operation => operation==='notificationSettings' ? {...notificationPreferences} : operation==='moduleCatalog' ? [{id:'fictional.module',name:'Fictional meetings',version:'1.0.0',enabled:true,permissions:['ui'],views:[]}] : operation==='moduleAuthorCatalog' ? catalog : true;
+    connectedModules=[{id:'fictional.module',name:'Fictional meetings',version:'1.0.0',enabled:true,permissions:['ui'],views:[]}];
+    await checkModuleUpdates();
+  })()`);
+  for (let i = 0; i < 100 && await wc.executeJavaScript(`${indicator}.hidden`); i++) await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(await wc.executeJavaScript(`${indicator}.hidden`), false);
+  await wc.executeJavaScript(`handleAction(${indicator})`);
+  for (let i = 0; i < 100 && !await wc.executeJavaScript('Boolean(document.querySelector("#settings-form"))'); i++) await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(await wc.executeJavaScript('document.querySelector("#settings-tab-modules").getAttribute("aria-selected")'), 'true');
+  assert.equal(await wc.executeJavaScript('document.querySelector("#settings-panel-modules").hidden'), false);
+  assert.equal(await wc.executeJavaScript('document.activeElement.id'), 'settings-tab-modules');
+  await new Promise(resolve => setTimeout(resolve, 150));
+  await capture('module-update-indicator.png');
+  await wc.executeJavaScript('setModalDirty(false); document.querySelector("#modal").close()');
+  console.log('PASS: sidebar layout; public catalog; demo availability; installed updates with explicit confirmation and offline recovery; main-window module update indicator and settings jump; single room button; success and failures stay inside meeting; saved meetings have no creation controls');
   window.destroy(); app.exit(0);
 }).catch(error => { console.error(error); window?.destroy(); app.exit(1); });

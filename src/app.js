@@ -126,6 +126,7 @@ function applyLanguage(value) {
   window.asterI18n.setLanguage(value);
   try { localStorage.setItem('aster-language', window.asterI18n.language); } catch { /* Storage may be disabled. */ }
   systemFolders.forEach((folder, index) => { folder[1] = tr(systemFolderNames[index][1]); });
+  if (typeof renderModuleUpdateIndicator === 'function') renderModuleUpdateIndicator();
 }
 
 const state = { demo: false, account: null, view: 'mail', folder: 'inbox', folders: [], messages: [], selected: null, waitingRepliesCount: 0, filter: 'all', query: '', more: false, offset: 0, week: new Date(), events: [], contacts: [], generation: 0, signature: localPreferences.getItem('aster-signature') || '', theme: localPreferences.getItem('aster-theme') || 'light' };
