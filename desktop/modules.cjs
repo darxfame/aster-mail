@@ -2,7 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const tr = require('../src/i18n.js').text;
-const permissions = ['ui', 'network', 'storage', 'calendar.read', 'meeting.draft', 'meeting.launch', 'auth.session', 'events', 'notifications'];
+const permissions = ['ui', 'network', 'storage', 'calendar.read', 'meeting.draft', 'meeting.launch', 'auth.session', 'events', 'notifications', 'mail.draft'];
 function invalid() { throw new Error(tr('Некорректный модуль или неподдерживаемая версия API')); }
 function text(value, maximum = 80) { if (typeof value !== 'string' || !value.trim() || value.length > maximum || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(value)) invalid(); return value; }
 function relative(value) { text(value, 200); if (!/^[a-zA-Z0-9][a-zA-Z0-9_./-]*$/.test(value) || value.split('/').some(part => !part || part === '.' || part === '..')) invalid(); return value; }
@@ -185,7 +185,7 @@ function requestJSON(net, isolatedSession, definition, data, signal, sessionToke
   });
 }
 function permissionSummary(values, authentication) {
-  const labels = { ui: tr('Открытие собственных панелей'), network: tr('Доступ к указанным сервисам'), storage: tr('Защищённые настройки модуля'), 'calendar.read': tr('Чтение основного календаря'), 'meeting.draft': tr('Заполнение черновика встречи'), 'meeting.launch': tr('Запуск приложения встречи по нажатию «Подключиться»'), 'auth.session': tr('Корпоративный вход в отдельное пространство сервиса'), events: tr('События приложения и модулей'), notifications: tr('Системные уведомления') };
+  const labels = { ui: tr('Открытие собственных панелей'), network: tr('Доступ к указанным сервисам'), storage: tr('Защищённые настройки модуля'), 'calendar.read': tr('Чтение основного календаря'), 'meeting.draft': tr('Заполнение черновика встречи'), 'meeting.launch': tr('Запуск приложения встречи по нажатию «Подключиться»'), 'auth.session': tr('Корпоративный вход в отдельное пространство сервиса'), events: tr('События приложения и модулей'), notifications: tr('Системные уведомления'), 'mail.draft': tr('Черновик письма-напоминания') };
   return values.map(value => labels[value]).concat(authentication?.identityRedirects ? [tr('Переходы в корпоративную систему входа')] : []).join(', ');
 }
 function validApplicationScheme(value) {
@@ -229,4 +229,4 @@ function grantSummary(definition) {
     [tr('Серверы входа:'), [...new Set([authentication?.startOrigin, ...(authentication?.origins || []), ...(authentication?.identityOrigins || [])].filter(Boolean))].join(', ')],
   ].filter(([, value]) => value).map(([label, value]) => `${label} ${value}`).join('\n');
 }
-module.exports = { features: ['meeting.launch', 'auth.session', 'auth.start-origin', 'auth.identity-redirects', 'rpc.error-details', 'network.origin-grants', 'settings.migrations', 'appearance.palette', 'day.views', 'notifications.show', 'network.basic-auth', 'network.origin-grants-any'], optionalOriginMatches, effectiveManifest, fromFiles, relative, records, permissionSummary, grantSummary, meetingTarget, meetingLaunchSummary, validApplicationScheme, manifest, readPackage, installPackage, recordDirectory, bounded, requestJSON };
+module.exports = { features: ['meeting.launch', 'auth.session', 'auth.start-origin', 'auth.identity-redirects', 'rpc.error-details', 'network.origin-grants', 'settings.migrations', 'appearance.palette', 'day.views', 'notifications.show', 'network.basic-auth', 'network.origin-grants-any', 'mail.draft'], optionalOriginMatches, effectiveManifest, fromFiles, relative, records, permissionSummary, grantSummary, meetingTarget, meetingLaunchSummary, validApplicationScheme, manifest, readPackage, installPackage, recordDirectory, bounded, requestJSON };

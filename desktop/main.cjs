@@ -820,6 +820,17 @@ app.whenReady().then(async () => {
         if (!entry.bundle.manifest.views.some(view => view.id === input.view)) throw new Error('Unknown module view');
         guard(); window?.webContents.send('aster-module-action', { sessionId: entry.sessionId, id: entry.id, method, input }); return true;
       }
+      if (method === 'mail.composeDraft') {
+        // Opens a draft only; the user presses Send. No context gate so day-view cards can call it.
+        const oneLine = (value, max) => typeof value === 'string' && value.trim() !== '' && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);
+        if (!input || typeof input !== 'object' || Object.keys(input).some(key => !['to', 'subject', 'text'].includes(key)) ||
+            !oneLine(input.to, 254) || !/^[^\s<>,;@]+@[^\s<>,;@]+\.[^\s<>,;@]+$/.test(input.to) || !oneLine(input.subject, 500) ||
+            typeof input.text !== 'string' || input.text.trim() === '' || input.text.length > 8000 || /[\u0000-\u0009\u000b-\u001f\u007f]/.test(input.text)) throw new Error('Invalid mail draft');
+        guard();
+        if (!window || window.isDestroyed()) throw new Error(tr('Действие модуля требует открытого интерфейса'));
+        window.webContents.send('aster-module-action', { sessionId: entry.sessionId, id: entry.id, method, input });
+        return true;
+      }
       if (method === 'ui.openExternal') {
         let url;
         if (!input || typeof input.url !== 'string' || input.url.length > 2000) throw new Error(tr('Неподдерживаемая ссылка'));

@@ -56,7 +56,9 @@
           "meeting.draft",
           "events",
           "meeting.launch",
-          "auth.session"
+          "auth.session",
+          "notifications",
+          "mail.draft"
         ]
       }
     },

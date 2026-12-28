@@ -128,3 +128,24 @@ test('standalone modules get UI context but cannot call Exchange SDK operations 
   context.method = 'ui.openView'; await vm.runInContext(`(async()=>{${source.slice(start, end)}})()`, context);
   assert.equal(sent[0][1].sessionId, 'module-profile');
 });
+
+test('module reminder drafts are validated in main and only open a prefilled compose action', async () => {
+  const vm = require('node:vm'), source = await fs.readFile(require.resolve('../desktop/main.cjs'), 'utf8');
+  const start = source.indexOf('      const active = client;', source.indexOf('    sdk: async'));
+  const end = source.indexOf("      throw new Error('Unsupported module API');", start) + "      throw new Error('Unsupported module API');".length;
+  const sent = [];
+  let alive = true, destroyed = false;
+  const entry = { id: 'fictional', sessionId: 'module-profile', bundle: { manifest: { views: [] } } };
+  const context = vm.createContext({ entry, client: null, method: 'mail.composeDraft', context: null, tr: value => value, moduleHost: { current() { if (!alive) throw new Error('Сессия аккаунта завершена'); } }, window: { isDestroyed: () => destroyed, webContents: { send: (...args) => sent.push(args) } }, require });
+  const run = input => { context.input = input; return vm.runInContext(`(async()=>{${source.slice(start, end)}})()`, context); };
+  const draft = { to: 'teammate@example.test', subject: 'Overdue ABC-1', text: 'Please check ABC-1.\nDue yesterday.' };
+  for (const input of [null, {}, { to: 'teammate@example.test', subject: 'S' }, { ...draft, cc: 'other@example.test' }, { ...draft, to: 'not-an-email' }, { ...draft, to: 'a@example.test, b@example.test' }, { ...draft, to: 'a b@example.test' }, { ...draft, subject: 'Line\nbreak' }, { ...draft, subject: 'x'.repeat(501) }, { ...draft, text: '' }, { ...draft, text: 'x'.repeat(8001) }, { ...draft, text: 'bad\u0000text' }, { ...draft, text: 'bad\ttext' }])
+    await assert.rejects(run(input), /Invalid mail draft/);
+  assert.equal(sent.length, 0);
+  assert.equal(await run(draft), true);
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['aster-module-action', { sessionId: 'module-profile', id: 'fictional', method: 'mail.composeDraft', input: draft }]]);
+  alive = false; await assert.rejects(run(draft), /Сессия аккаунта завершена/);
+  alive = true; destroyed = true; await assert.rejects(run(draft), /открытого интерфейса/); destroyed = false;
+  const saved = context.window; context.window = undefined; await assert.rejects(run(draft), /открытого интерфейса/); context.window = saved;
+  assert.equal(sent.length, 1);
+});

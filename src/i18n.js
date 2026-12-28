@@ -493,6 +493,7 @@
     "Заполнение черновика встречи": "Fill in a meeting draft",
     "События приложения и модулей": "Application and module events",
     "Системные уведомления": "System notifications",
+    "Черновик письма-напоминания": "Reminder email draft",
     "Модули дня": "Day modules",
     "Модули работают в песочнице. Разрешения включаются отдельно для каждого аккаунта.": "Modules run in a sandbox. Permissions are enabled separately for each account.",
     "Разрешения:": "Permissions:",

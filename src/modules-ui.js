@@ -1,4 +1,4 @@
-const modulePermissionNames = () => ({ ui: tr('Открытие собственных панелей'), network: tr('Доступ к указанным сервисам'), storage: tr('Защищённые настройки модуля'), 'calendar.read': tr('Чтение основного календаря'), 'meeting.draft': tr('Заполнение черновика встречи'), 'meeting.launch': tr('Запуск приложения встречи по нажатию «Подключиться»'), 'auth.session': tr('Корпоративный вход в отдельное пространство сервиса'), events: tr('События приложения и модулей'), notifications: tr('Системные уведомления') });
+const modulePermissionNames = () => ({ ui: tr('Открытие собственных панелей'), network: tr('Доступ к указанным сервисам'), storage: tr('Защищённые настройки модуля'), 'calendar.read': tr('Чтение основного календаря'), 'meeting.draft': tr('Заполнение черновика встречи'), 'meeting.launch': tr('Запуск приложения встречи по нажатию «Подключиться»'), 'auth.session': tr('Корпоративный вход в отдельное пространство сервиса'), events: tr('События приложения и модулей'), notifications: tr('Системные уведомления'), 'mail.draft': tr('Черновик письма-напоминания') });
 function modulePermissionSummary(item) { return (item.permissions || []).map(value => modulePermissionNames()[value] || value).concat(item.authentication?.identityRedirects ? [tr('Переходы в корпоративную систему входа')] : []).join(', '); }
 function moduleCatalogGrants(item) {
   const { authentication, meetingLinks } = item;
@@ -117,6 +117,10 @@ function openModulePanel(id, viewId) {
 function receiveModuleAction(data) {
   if (!connectedModules.some(item => item.id === data.id && item.enabled && data.sessionId === (item.sessionId || state.account?.sessionId))) return;
   if (data.method === 'ui.openView') return openModulePanel(data.id, data.input.view);
+  if (data.method === 'mail.composeDraft') {
+    if (modalBusy || !confirmDiscardChanges()) return;
+    return compose('new', null, null, { recipients: { to: data.input.to, cc: '', bcc: '' }, subject: data.input.subject, text: data.input.text });
+  }
   if (!['meeting.openDraft', 'meeting.patchDraft'].includes(data.method)) return;
   if (data.method === 'meeting.openDraft') { if (modalBusy || !confirmDiscardChanges()) return; eventModal(); }
   const form = document.querySelector('#event-form');

@@ -13,7 +13,9 @@ test('module API rejects unsupported contracts, paths, origins and privilege dec
   assert.equal(day.views[0].height, 220);
   assert.equal(M.manifest({ ...example, permissions: [...example.permissions, 'notifications'] }).permissions.includes('notifications'), true);
   assert.match(M.permissionSummary(['notifications'], null), /Системные уведомления/);
-  for (const feature of ['day.views', 'notifications.show', 'network.basic-auth', 'network.origin-grants-any']) assert.ok(M.features.includes(feature));
+  assert.match(M.permissionSummary(['mail.draft'], null), /Черновик письма-напоминания/);
+  for (const feature of ['day.views', 'notifications.show', 'network.basic-auth', 'network.origin-grants-any', 'mail.draft']) assert.ok(M.features.includes(feature));
+  assert.equal(M.manifest({ ...example, permissions: [...example.permissions, 'mail.draft'] }).permissions.includes('mail.draft'), true);
   for (const optionalOrigins of [[{ domain: '*', includeSubdomains: true }], [{ domain: 'example.test', includeSubdomains: true }]]) assert.deepEqual(M.manifest({ ...example, permissions: [...example.permissions, 'network'], optionalOrigins }).optionalOrigins, optionalOrigins);
   for (const rule of [{ domain: '*', includeSubdomains: false }, { domain: '*.*', includeSubdomains: true }, { domain: '*.example.test', includeSubdomains: true }, { domain: '*', extra: true, includeSubdomains: true }]) assert.throws(() => M.manifest({ ...example, permissions: [...example.permissions, 'network'], optionalOrigins: [rule] }));
   assert.throws(() => M.manifest({ ...example, permissions: [...example.permissions, 'network'], optionalOrigins: [{ domain: '*', includeSubdomains: true }, { domain: '*', includeSubdomains: true }] }));
@@ -105,6 +107,23 @@ test('module host routes notifications.show only with the notifications permissi
     else assert.deepEqual(await host.receive(event, 'notifications.show', { title: 'Move ABC-1', body: 'Tomorrow' }), { shown: true });
   }
   assert.equal(seen.length, 1); assert.equal(seen[0].id, 'allowed'); assert.equal(seen[0].method, 'notifications.show'); assert.deepEqual(seen[0].input, { title: 'Move ABC-1', body: 'Tomorrow' });
+});
+test('module host routes mail.composeDraft only with the mail.draft permission', async () => {
+  const { ModuleHost } = require('../desktop/module-host.cjs');
+  const digest = 'd'.repeat(64), seen = [];
+  const active = { sessionId: 'one', signal: new AbortController().signal, records: [{ id: 'denied', version: '1.0.0', digest, enabled: true, data: {} }, { id: 'allowed', version: '1.0.0', digest, enabled: true, data: {} }] };
+  const host = new ModuleHost({ electron: { ipcMain: { handle() {}, on() {} } }, scope: () => active, sdk: async (entry, method, input, context) => { seen.push({ id: entry.id, method, input, context }); return true; } });
+  for (const id of ['denied', 'allowed']) {
+    const manifest = M.manifest({ ...example, id, permissions: id === 'allowed' ? [...example.permissions, 'mail.draft'] : example.permissions });
+    const entry = { id, sessionId: 'one', retired: false, context: null, calls: 0, bundle: { manifest, digest } };
+    host.entries.set(id, entry);
+    const sender = { mainFrame: {} }; host.senders.set(sender, { entry, role: 'view' });
+    const event = { sender, senderFrame: sender.mainFrame };
+    const input = { to: 'teammate@example.test', subject: 'Overdue ABC-1', text: 'Please check ABC-1.' };
+    if (id === 'denied') await assert.rejects(host.receive(event, 'mail.composeDraft', input), error => error.code === 'permission-denied');
+    else assert.equal(await host.receive(event, 'mail.composeDraft', input), true);
+  }
+  assert.equal(seen.length, 1); assert.equal(seen[0].id, 'allowed'); assert.equal(seen[0].method, 'mail.composeDraft'); assert.deepEqual(seen[0].input, { to: 'teammate@example.test', subject: 'Overdue ABC-1', text: 'Please check ABC-1.' });
 });
 test('module notifications validate, deduplicate, rate-limit, stay private and navigate only for the current module session', async () => {
   const vm = require('node:vm'), source = await fs.readFile(path.join(__dirname, '../desktop/main.cjs'), 'utf8');
@@ -221,6 +240,21 @@ test('module draft suggestions ignore old accounts and editors, preserve existin
   confirm = true; context.receiveModuleAction(data); assert.equal(form.elements.location.value, 'New location'); assert.equal(dirty, 1);
   context.modalBusy = true; context.receiveModuleAction({ ...data, method: 'meeting.openDraft' }); assert.equal(opens, 0);
   form.dataset.editing = 'true'; context.receiveModuleAction({ ...data, input: { location: 'Must not edit a saved event' } }); assert.equal(form.elements.location.value, 'New location');
+});
+test('module reminder drafts open the standard compose dialog only for the current module session and never send', async () => {
+  const vm = require('node:vm'), source = await fs.readFile(path.join(__dirname, '../src/modules-ui.js'), 'utf8');
+  const composed = [];
+  let discard = true;
+  const context = vm.createContext({ tr: value => value, connectedModules: [{ id: 'example', enabled: true }, { id: 'other', enabled: true }], state: { account: { sessionId: 'one' } },
+    modalBusy: false, confirmDiscardChanges: () => discard, compose(...args) { composed.push(args); } });
+  vm.runInContext(source.slice(source.indexOf('function receiveModuleAction('), source.indexOf('async function syncModuleMounts(')), context);
+  const data = { sessionId: 'one', id: 'example', method: 'mail.composeDraft', input: { to: 'teammate@example.test', subject: 'Overdue ABC-1', text: 'Please check ABC-1.' } };
+  context.receiveModuleAction({ ...data, sessionId: 'old' }); context.receiveModuleAction({ ...data, id: 'other', sessionId: 'two' }); context.receiveModuleAction({ ...data, id: 'missing' });
+  assert.equal(composed.length, 0);
+  context.modalBusy = true; context.receiveModuleAction(data); assert.equal(composed.length, 0);
+  context.modalBusy = false; discard = false; context.receiveModuleAction(data); assert.equal(composed.length, 0);
+  discard = true; context.receiveModuleAction(data);
+  assert.deepEqual(JSON.parse(JSON.stringify(composed)), [['new', null, null, { recipients: { to: 'teammate@example.test', cc: '', bcc: '' }, subject: 'Overdue ABC-1', text: 'Please check ABC-1.' }]]);
 });
 test('detached composers never invoke module UI IPC in their background timer', async () => {
   const vm = require('node:vm'); let calls = 0;

@@ -268,7 +268,7 @@ class ModuleHost {
       if (method === 'ready' && role === 'runtime') { entry.readyResolve(); return true; }
       if (method === 'command' && role !== 'runtime') return this.invoke(entry.id, input.command, input.input, this.senders.get(event.sender).context);
       let definition = entry.bundle.manifest;
-      const permission = { 'network.requestOrigin': 'network', 'ui.context': 'ui', 'ui.openView': 'ui', 'ui.openExternal': 'ui', 'network.request': 'network', 'storage.get': 'storage', 'storage.set': 'storage', 'calendar.list': 'calendar.read', 'meeting.getDraft': 'meeting.draft', 'meeting.openDraft': 'meeting.draft', 'meeting.patchDraft': 'meeting.draft', 'events.publish': 'events', 'auth.signIn': 'auth.session', 'auth.status': 'auth.session', 'auth.signOut': 'auth.session', 'notifications.show': 'notifications' }[method];
+      const permission = { 'network.requestOrigin': 'network', 'ui.context': 'ui', 'ui.openView': 'ui', 'ui.openExternal': 'ui', 'network.request': 'network', 'storage.get': 'storage', 'storage.set': 'storage', 'calendar.list': 'calendar.read', 'meeting.getDraft': 'meeting.draft', 'meeting.openDraft': 'meeting.draft', 'meeting.patchDraft': 'meeting.draft', 'events.publish': 'events', 'auth.signIn': 'auth.session', 'auth.status': 'auth.session', 'auth.signOut': 'auth.session', 'notifications.show': 'notifications', 'mail.composeDraft': 'mail.draft' }[method];
       if (!permission || !definition.permissions.includes(permission)) throw Object.assign(new Error(tr('Недостаточно разрешений модуля')), { code: 'permission-denied' });
       definition = this.definition(entry);
       if (method === 'network.requestOrigin') {
