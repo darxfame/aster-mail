@@ -58,6 +58,7 @@ async function handleModuleAction(button) {
   if (action === 'module-approved-cancel') return resetModuleConfirmation(button.closest('.module-catalog-row'));
   if (action === 'module-github') return moduleGitHubDialog();
   if (action === 'module-panel') return openModulePanel(id, button.dataset.view);
+  if (action === 'module-view') { state.mailSearch = null; state.view = button.dataset.view; state.query = ''; $('#search').value = ''; return loadView(); }
   if (action === 'module-updates') return openModuleUpdates();
   const form = button.closest('#event-form');
   if (form?.dataset.editing === 'true') return;
@@ -85,6 +86,26 @@ function moduleButtons(slot) {
   return connectedModules.filter(item => item.enabled && !item.error).flatMap(item => item.commands.filter(command => command.slot === slot).map(command => `<button type="button" class="secondary" data-action="module-invoke" data-module="${esc(item.id)}" data-command="${esc(command.id)}">${esc(command.title)}</button>`)).join('');
 }
 function moduleViewSlot(item, view) { return `<section class="module-view-part"><strong>${esc(view.title)}</strong><div class="module-view-slot" data-module="${esc(item.id)}" data-view="${esc(view.id)}" style="height:${Number.isFinite(Number(view.height)) ? Math.max(100, Math.min(500, Math.round(Number(view.height)))) : 220}px"></div></section>`; }
+function moduleWorkspaceViews() {
+  return connectedModules.filter(item => item.enabled && !item.error).flatMap(item => item.views.filter(view => view.slot === 'workspace').map(view => ({ item, view }))).slice(0, 4);
+}
+function activeModuleView() {
+  const match = /^module:([^:]+):(.+)$/.exec(state.view);
+  return match && moduleWorkspaceViews().find(({ item, view }) => item.id === match[1] && view.id === match[2]) || null;
+}
+function moduleWorkspaceMarkup(item, view) { return `<section class="module-view-part module-workspace"><div class="module-view-slot" data-module="${esc(item.id)}" data-view="${esc(view.id)}"></div></section>`; }
+function renderModuleTabs() {
+  const switcher = $('#view-switcher'); if (!switcher) return;
+  switcher.querySelectorAll('[data-action="module-view"]').forEach(tab => tab.remove());
+  const settings = switcher.querySelector('.dock-settings');
+  for (const { item, view } of moduleWorkspaceViews()) {
+    const tab = document.createElement('button'); tab.className = 'view-tab'; tab.dataset.action = 'module-view'; tab.dataset.view = `module:${item.id}:${view.id}`;
+    tab.setAttribute('aria-label', view.title); tab.title = view.title;
+    tab.innerHTML = `<svg aria-hidden="true"><use href="#i-tag"/></svg><span>${esc(view.title)}</span>`;
+    tab.classList.toggle('active', tab.dataset.view === state.view); tab.setAttribute('aria-pressed', String(tab.dataset.view === state.view));
+    switcher.insertBefore(tab, settings);
+  }
+}
 function moduleMeetingControls() { return '<div id="meeting-module-contributions"></div><p id="meeting-module-status" class="form-note" role="status" hidden></p>'; }
 function renderModuleContributions() {
   for (const slot of ['topbar', 'calendar']) {
@@ -103,7 +124,9 @@ function renderModuleContributions() {
 window.asterModuleDay = { open(id) { const item = connectedModules.find(item => item.id === id && item.enabled); const view = item?.views.find(view => view.slot === 'day'); if (!view) return; ++messageOpenSequence; state.selected = null; state.dayOverviewOpen = true; state.view = 'mail'; state.folder = 'inbox'; state.filter = 'all'; state.query = ''; $('#search').value = ''; renderMail(); document.querySelector(`.module-view-slot[data-module="${CSS.escape(id)}"][data-view="${CSS.escape(view.id)}"]`)?.scrollIntoView({ block: 'nearest' }); } };
 async function loadModuleContributions() {
   connectedModules = window.aster ? await api('moduleCatalog') : [];
+  if (state.view.startsWith('module:') && !activeModuleView()) { state.view = 'mail'; if (document.querySelector('#modal')?.open) renderSidebar(); else void loadView(); }
   renderModuleContributions();
+  renderModuleTabs();
   if (typeof renderDaySummary === 'function') renderDaySummary();
   moduleUpdates = moduleUpdateCatalog ? moduleUpdatesFor(moduleUpdateCatalog) : [];
   renderModuleUpdateIndicator();

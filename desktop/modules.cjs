@@ -74,7 +74,7 @@ function manifest(input) {
       if (!/^[a-z][a-z0-9-]{0,49}$/.test(item.id) || ids.has(item.id)) invalid();
       ids.add(item.id); text(item.title);
       if (key === 'commands' && !['topbar', 'calendar', 'meeting.create', 'internal'].includes(item.slot)) invalid();
-      if (key === 'views') { relative(item.file); if (!m.files.includes(item.file) || !/\.html$/.test(item.file) || !['panel', 'meeting.create', 'day'].includes(item.slot)) invalid(); item.height ??= 220; if (!Number.isInteger(item.height) || item.height < 100 || item.height > 500) invalid(); }
+      if (key === 'views') { relative(item.file); if (!m.files.includes(item.file) || !/\.html$/.test(item.file) || !['panel', 'meeting.create', 'day', 'workspace'].includes(item.slot)) invalid(); item.height ??= 220; if (!Number.isInteger(item.height) || item.height < 100 || item.height > 500) invalid(); }
     }
   }
   require('./module-settings.cjs').validate(m);
@@ -229,4 +229,4 @@ function grantSummary(definition) {
     [tr('Серверы входа:'), [...new Set([authentication?.startOrigin, ...(authentication?.origins || []), ...(authentication?.identityOrigins || [])].filter(Boolean))].join(', ')],
   ].filter(([, value]) => value).map(([label, value]) => `${label} ${value}`).join('\n');
 }
-module.exports = { features: ['meeting.launch', 'auth.session', 'auth.start-origin', 'auth.identity-redirects', 'rpc.error-details', 'network.origin-grants', 'settings.migrations', 'appearance.palette', 'day.views', 'notifications.show', 'network.basic-auth', 'network.origin-grants-any', 'mail.draft'], optionalOriginMatches, effectiveManifest, fromFiles, relative, records, permissionSummary, grantSummary, meetingTarget, meetingLaunchSummary, validApplicationScheme, manifest, readPackage, installPackage, recordDirectory, bounded, requestJSON };
+module.exports = { features: ['meeting.launch', 'auth.session', 'auth.start-origin', 'auth.identity-redirects', 'rpc.error-details', 'network.origin-grants', 'settings.migrations', 'appearance.palette', 'day.views', 'workspace.views', 'notifications.show', 'network.basic-auth', 'network.origin-grants-any', 'mail.draft'], optionalOriginMatches, effectiveManifest, fromFiles, relative, records, permissionSummary, grantSummary, meetingTarget, meetingLaunchSummary, validApplicationScheme, manifest, readPackage, installPackage, recordDirectory, bounded, requestJSON };

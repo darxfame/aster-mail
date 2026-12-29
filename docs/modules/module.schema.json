@@ -141,7 +141,9 @@
           "slot": {
             "enum": [
               "panel",
-              "meeting.create"
+              "meeting.create",
+              "day",
+              "workspace"
             ]
           },
           "height": {

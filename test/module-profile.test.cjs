@@ -98,18 +98,22 @@ test('module external links require an approved origin and explicit confirmation
   const start = source.indexOf('      const active = client;', source.indexOf('    sdk: async'));
   const end = source.indexOf("      throw new Error('Unsupported module API');", start) + "      throw new Error('Unsupported module API');".length;
   const opened = [], dialogs = [];
-  let alive = true, response = 1, origins = ['https://jira.example.test'];
+  let alive = true, destroyed = false, response = 1, origins = ['https://jira.example.test'];
   const entry = { id: 'fictional', sessionId: 'module-profile', bundle: { manifest: { views: [] } } };
-  const context = vm.createContext({ entry, client: null, method: 'ui.openExternal', context: {}, tr: value => value, moduleHost: { current() { if (!alive) throw new Error('Сессия аккаунта завершена'); }, definition: () => ({ networkOrigins: origins }) }, window: { isDestroyed: () => false, webContents: { send() {} } }, dialog: { showMessageBox: async (win, options) => { dialogs.push(options); return { response }; } }, shell: { openExternal: async url => { opened.push(url); } }, URL, require });
+  const context = vm.createContext({ entry, client: null, method: 'ui.openExternal', context: {}, tr: value => value, moduleHost: { current() { if (!alive) throw new Error('Сессия аккаунта завершена'); }, definition: () => ({ networkOrigins: origins }) }, window: { isDestroyed: () => destroyed, webContents: { send() {} } }, dialog: { showMessageBox: async (win, options) => { dialogs.push(options); return { response }; } }, shell: { openExternal: async url => { opened.push(url); } }, URL, require });
   const run = input => { context.input = input; return vm.runInContext(`(async()=>{${source.slice(start, end)}})()`, context); };
   assert.equal(await run({ url: 'https://jira.example.test/browse/FIC-1' }), true);
   assert.deepEqual(opened, ['https://jira.example.test/browse/FIC-1']);
   assert.equal(dialogs.length, 1); assert.equal(dialogs[0].message, 'Открыть ссылку в браузере?'); assert.deepEqual([...dialogs[0].buttons], ['Отмена', 'Открыть']);
   response = 0; assert.equal(await run({ url: 'https://jira.example.test/browse/FIC-2' }), false);
   assert.equal(opened.length, 1);
+  // Direct calls from a mounted view (day card, workspace) have no command context.
+  context.context = null; response = 1;
+  assert.equal(await run({ url: 'https://jira.example.test/browse/FIC-3' }), true); assert.equal(opened.length, 2);
+  destroyed = true; await assert.rejects(run({ url: 'https://jira.example.test/browse/FIC-4' }), /открытого интерфейса/); destroyed = false;
   for (const input of [null, {}, { url: 7 }, { url: 'not a url' }, { url: 'http://jira.example.test/browse/FIC-1' }, { url: 'javascript:alert(1)' }, { url: 'file:///etc/passwd' }, { url: 'https://user:secret@jira.example.test/browse/FIC-1' }, { url: 'https://jira.example.test/' + 'a'.repeat(2000) }, { url: 'https://evil.example.test/browse/FIC-1' }])
     await assert.rejects(run(input), /Неподдерживаемая ссылка|Адрес сервиса не разрешён модулем/);
-  assert.equal(dialogs.length, 2);
+  assert.equal(dialogs.length, 3);
   origins = [];
   await assert.rejects(run({ url: 'https://jira.example.test/browse/FIC-1' }), /Адрес сервиса не разрешён модулем/);
   origins = ['https://jira.example.test']; alive = false;

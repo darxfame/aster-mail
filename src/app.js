@@ -393,6 +393,7 @@ function renderSidebar() {
   document.body.classList.toggle('navigation-sidebar', navigationPlacement === 'sidebar');
   if (navigationPlacement === 'sidebar') $('#sidebar-dock').append(dock);
   else $('.statusbar').prepend(dock);
+  if (typeof renderModuleTabs === 'function') renderModuleTabs();
   document.querySelectorAll('.view-tab').forEach(button => button.title = button.getAttribute('aria-label') || button.textContent.trim());
   document.querySelectorAll('.view-tab[data-view]').forEach(button => {
     button.classList.toggle('active', button.dataset.view === state.view);
@@ -409,11 +410,15 @@ function renderSidebar() {
   edge.title = hidden ? tr('Развернуть боковую панель') : tr('Свернуть боковую панель');
   edge.setAttribute('aria-label', edge.title);
   const create = $('#quick-create');
-  create.dataset.action = { mail: 'compose', calendar: 'new-event', contacts: 'new-contact' }[state.view];
-  create.innerHTML = `${icon('plus')}<span>${{ mail: tr('Написать'), calendar: tr('Встреча'), contacts: tr('Контакт') }[state.view]}</span>`;
-  create.setAttribute('aria-label', { mail: tr('Написать'), calendar: tr('Создать встречу'), contacts: tr('Новый контакт') }[state.view]);
+  const createAction = { mail: 'compose', calendar: 'new-event', contacts: 'new-contact' }[state.view];
+  create.hidden = !createAction;
+  if (createAction) {
+    create.dataset.action = createAction;
+    create.innerHTML = `${icon('plus')}<span>${{ mail: tr('Написать'), calendar: tr('Встреча'), contacts: tr('Контакт') }[state.view]}</span>`;
+    create.setAttribute('aria-label', { mail: tr('Написать'), calendar: tr('Создать встречу'), contacts: tr('Новый контакт') }[state.view]);
+  }
   document.body.classList.toggle('mail-view', isMail);
-  $('#search').placeholder = { mail: tr('Поиск в папке'), calendar: tr('Поиск по календарю'), contacts: tr('Поиск людей в Exchange') }[state.view];
+  $('#search').placeholder = { mail: tr('Поиск в папке'), calendar: tr('Поиск по календарю'), contacts: tr('Поиск людей в Exchange') }[state.view] || tr('Поиск');
   renderMailSearchControls();
   renderConnection();
   $('#demo-banner').hidden = !state.demo;
@@ -499,12 +504,14 @@ async function loadView({ preserveMailPosition = false } = {}) {
   watchPageEnds($('#workspace'));
   state.dayOverviewOpen = false;
   closeMailAttachmentPreview();
+  let moduleView = state.view.startsWith('module:') && typeof activeModuleView === 'function' ? activeModuleView() : null;
+  if (state.view.startsWith('module:') && !moduleView) { state.view = 'mail'; moduleView = null; }
   renderSidebar(); clearError();
   const generation = ++state.generation;
   if (!ready()) return welcome();
   state.mailLoading = state.view === 'mail' ? generation : 0;
   const keepMail = state.view === 'mail' && state.mailViewKey === JSON.stringify([state.account?.sessionId || (state.demo ? 'demo' : ''), state.demo === true, state.folder, state.query, state.filter, state.mailSearch?.criteria.folder]) && Boolean($('#messages'));
-  if (!keepMail) $('#workspace').innerHTML = window.asterLoading.markup(state.view, { mail: tr('Загружаем почту…'), calendar: tr('Загружаем календарь…'), contacts: tr('Загружаем контакты…') }[state.view], state.view === 'calendar' ? calendarMode() : undefined);
+  if (!keepMail && !moduleView) $('#workspace').innerHTML = window.asterLoading.markup(state.view, { mail: tr('Загружаем почту…'), calendar: tr('Загружаем календарь…'), contacts: tr('Загружаем контакты…') }[state.view], state.view === 'calendar' ? calendarMode() : undefined);
   $('#status').textContent = tr('Обновление…');
   try {
     if (state.view === 'mail') {
@@ -548,6 +555,8 @@ async function loadView({ preserveMailPosition = false } = {}) {
       if (generation !== state.generation) return;
       if (requestedMode !== calendarMode()) return loadView();
       state.events = events; renderCalendar();
+    } else if (moduleView) {
+      $('#workspace').innerHTML = moduleWorkspaceMarkup(moduleView.item, moduleView.view);
     } else {
       const result = state.demo ? { items: structuredClone(state.query ? window.asterDemo.directory : window.asterDemo.contacts).filter(c => `${c.name} ${c.email} ${c.company} ${(c.tags || []).join(' ')}`.toLowerCase().includes(state.query.toLowerCase())), more: false } : await api('contacts', { query: state.query, offset: 0 });
       if (generation !== state.generation) return;

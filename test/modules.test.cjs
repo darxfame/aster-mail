@@ -14,7 +14,9 @@ test('module API rejects unsupported contracts, paths, origins and privilege dec
   assert.equal(M.manifest({ ...example, permissions: [...example.permissions, 'notifications'] }).permissions.includes('notifications'), true);
   assert.match(M.permissionSummary(['notifications'], null), /Системные уведомления/);
   assert.match(M.permissionSummary(['mail.draft'], null), /Черновик письма-напоминания/);
-  for (const feature of ['day.views', 'notifications.show', 'network.basic-auth', 'network.origin-grants-any', 'mail.draft']) assert.ok(M.features.includes(feature));
+  for (const feature of ['day.views', 'workspace.views', 'notifications.show', 'network.basic-auth', 'network.origin-grants-any', 'mail.draft']) assert.ok(M.features.includes(feature));
+  const workspace = M.manifest({ ...example, views: [{ id: 'work', title: 'Work', file: 'panel.html', slot: 'workspace' }] });
+  assert.equal(workspace.views[0].height, 220);
   assert.equal(M.manifest({ ...example, permissions: [...example.permissions, 'mail.draft'] }).permissions.includes('mail.draft'), true);
   for (const optionalOrigins of [[{ domain: '*', includeSubdomains: true }], [{ domain: 'example.test', includeSubdomains: true }]]) assert.deepEqual(M.manifest({ ...example, permissions: [...example.permissions, 'network'], optionalOrigins }).optionalOrigins, optionalOrigins);
   for (const rule of [{ domain: '*', includeSubdomains: false }, { domain: '*.*', includeSubdomains: true }, { domain: '*.example.test', includeSubdomains: true }, { domain: '*', extra: true, includeSubdomains: true }]) assert.throws(() => M.manifest({ ...example, permissions: [...example.permissions, 'network'], optionalOrigins: [rule] }));

@@ -61,6 +61,7 @@ app.whenReady().then(async () => {
   await wc.executeJavaScript(`(async () => { const button=document.querySelector('[data-action="module-approved-connect"]'); await handleModuleAction(button); await handleModuleAction(button); })()`);
   assert.equal(await wc.executeJavaScript(`catalogCalls.filter(call=>call==='moduleInstallApproved').length`), 1);
 
+  await wc.executeJavaScript('window.realLoadModuleContributions = loadModuleContributions; void 0');
   await wc.executeJavaScript(`(async () => {
     modal('Модули', '', '<div id="module-list"></div>');
     loadModuleContributions=async () => { connectedModules=[{id:'fictional.module',name:'Fictional meetings',version:'1.0.0',enabled:true,permissions:['ui','network'],authentication:{identityRedirects:true},networkOrigins:['https://service.example.test'],views:[{id:'settings',title:'Настроить',slot:'panel'}]}]; };
@@ -169,6 +170,35 @@ app.whenReady().then(async () => {
   await new Promise(resolve => setTimeout(resolve, 150));
   await capture('module-update-indicator.png');
   await wc.executeJavaScript('setModalDirty(false); document.querySelector("#modal").close()');
-  console.log('PASS: sidebar layout; public catalog; demo availability; installed updates with explicit confirmation and offline recovery; main-window module update indicator and settings jump; single room button; success and failures stay inside meeting; saved meetings have no creation controls');
+  await wc.executeJavaScript(`(() => {
+    window.moduleMountCalls=[]; api=async (operation, data) => { if (operation==='moduleMounts') moduleMountCalls.push(data.views); return []; };
+    connectedModules=[{id:'fictional.module',name:'Fictional meetings',version:'1.0.0',enabled:true,views:[
+      {id:'board',title:'Sprint board',slot:'workspace',height:500},
+      {id:'notes',title:'Notes',slot:'workspace',height:500},
+      {id:'third',title:'Third',slot:'workspace',height:500},
+      {id:'fourth',title:'Fourth',slot:'workspace',height:500},
+      {id:'fifth',title:'Fifth',slot:'workspace',height:500},
+      {id:'settings',title:'Settings',slot:'panel',height:500}]}];
+    renderSidebar();
+  })()`);
+  assert.equal(await wc.executeJavaScript('document.querySelectorAll("#view-switcher [data-action=module-view]").length'), 4);
+  assert.equal(await wc.executeJavaScript('document.querySelector("#view-switcher button:last-child").classList.contains("dock-settings")'), true);
+  assert.equal(await wc.executeJavaScript('document.querySelector("#sidebar #view-switcher [data-action=module-view]").dataset.view'), 'module:fictional.module:board');
+  await wc.executeJavaScript(`handleAction(document.querySelector('#view-switcher [data-action=module-view]'))`);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(await wc.executeJavaScript(`(() => { const slot=document.querySelector('#workspace .module-workspace .module-view-slot'); return slot && slot.dataset.module==='fictional.module' && slot.dataset.view==='board' && !slot.style.height && slot.getBoundingClientRect().height > 200; })()`), true);
+  assert.equal(await wc.executeJavaScript('document.querySelector("#quick-create").hidden'), true);
+  assert.equal(await wc.executeJavaScript('document.querySelector("#view-switcher [data-view=\\"module:fictional.module:board\\"]").getAttribute("aria-pressed")'), 'true');
+  assert.equal(await wc.executeJavaScript('document.querySelector("#view-switcher [data-view=mail]").classList.contains("active")'), false);
+  assert.equal(await wc.executeJavaScript('document.querySelector("#search").placeholder'), 'Поиск');
+  await new Promise(resolve => setTimeout(resolve, 350));
+  assert.equal(await wc.executeJavaScript('moduleMountCalls.at(-1)?.[0]?.view === "board" && moduleMountCalls.at(-1)[0].bounds.height > 200'), true);
+  // Losing the active module view falls back to mail and shows the quick-create button again.
+  await wc.executeJavaScript(`(async () => { loadModuleContributions=window.realLoadModuleContributions; window.aster=null; connectedModules=[{id:'fictional.module',name:'Fictional meetings',version:'1.0.0',enabled:false,views:[]}]; await loadModuleContributions(); })()`);
+  assert.equal(await wc.executeJavaScript('state.view'), 'mail');
+  assert.equal(await wc.executeJavaScript('document.querySelectorAll("#view-switcher [data-action=module-view]").length'), 0);
+  assert.equal(await wc.executeJavaScript('document.querySelector("#quick-create").hidden'), false);
+  assert.equal(await wc.executeJavaScript('Boolean(document.querySelector("#workspace .mail-list"))'), true);
+  console.log('PASS: sidebar layout; public catalog; demo availability; installed updates with explicit confirmation and offline recovery; main-window module update indicator and settings jump; single room button; success and failures stay inside meeting; saved meetings have no creation controls; left-menu workspace module tabs mount in the workspace and fall back to mail');
   window.destroy(); app.exit(0);
 }).catch(error => { console.error(error); window?.destroy(); app.exit(1); });

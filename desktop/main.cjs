@@ -838,7 +838,8 @@ app.whenReady().then(async () => {
         if (url.protocol !== 'https:' || url.username || url.password) throw new Error(tr('Неподдерживаемая ссылка'));
         guard();
         if (!moduleHost.definition(entry).networkOrigins.includes(url.origin)) throw new Error(tr('Адрес сервиса не разрешён модулем'));
-        if (!context || !window || window.isDestroyed()) throw new Error(tr('Действие модуля требует открытого интерфейса'));
+        // No context gate so day-view and workspace cards can call it; the native dialog needs the main window only.
+        if (!window || window.isDestroyed()) throw new Error(tr('Действие модуля требует открытого интерфейса'));
         const answer = await dialog.showMessageBox(window, { type: 'question', message: tr('Открыть ссылку в браузере?'), detail: url.href.slice(0, 1500), buttons: [tr('Отмена'), tr('Открыть')], defaultId: 0, cancelId: 0 });
         guard();
         if (!window || window.isDestroyed()) throw new Error(tr('Действие модуля требует открытого интерфейса'));
